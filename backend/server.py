@@ -62,6 +62,16 @@ async def download_file(token: str = Query(...)):
     )
 
 
+@app.get("/api/source-code.zip")
+async def download_source_zip():
+    """Temporary endpoint to download the project source code as a ZIP."""
+    from fastapi.responses import FileResponse
+    zip_path = "/tmp/placementiq_code.zip"
+    if not os.path.exists(zip_path):
+        raise HTTPException(status_code=404, detail="ZIP not found")
+    return FileResponse(zip_path, media_type="application/zip", filename="placementiq_code.zip")
+
+
 @app.on_event("startup")
 async def startup():
     await ensure_indexes()
