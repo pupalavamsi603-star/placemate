@@ -38,7 +38,6 @@ export default function ResetPassword() {
       label="Password recovery"
       title={done ? "Password updated" : "Choose a new password"}
       subtitle={done ? "Your reset link has now been consumed and cannot be reused." : "This link is single-use and expires 60 minutes after it was issued."}
-      image="https://images.unsplash.com/photo-1644088379091-d574269d422f?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1MTN8MHwxfHNlYXJjaHwyfHxkYXRhJTIwYW5hbHl0aWNzJTIwYWJzdHJhY3R8ZW58MHx8fHwxNzg2NTQzODgwfDA&ixlib=rb-4.1.0&q=85"
     >
       {done ? (
         <div className="flex flex-wrap gap-4 text-sm" data-testid="reset-success">

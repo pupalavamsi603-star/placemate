@@ -14,24 +14,18 @@ const COPY = {
     label: "Student portal",
     title: "Sign in to your profile",
     subtitle: "Use the registered email address issued by your institution.",
-    image:
-      "https://images.unsplash.com/photo-1513258496099-48168024aec0?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzNTl8MHwxfHNlYXJjaHwyfHxzdHVkZW50JTIwc3R1ZHlpbmclMjBsYXB0b3B8ZW58MHx8fHwxNzg2NTQzODgwfDA&ixlib=rb-4.1.0&q=85",
     signup: "/student/signup",
   },
   coordinator: {
     label: "Placement coordinator portal",
     title: "Coordinator sign in",
     subtitle: "Use your official college email. Access is limited to your institution and department.",
-    image:
-      "https://images.unsplash.com/photo-1689366154849-b8e58a995fbc?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NTYxNzV8MHwxfHNlYXJjaHwyfHx1bml2ZXJzaXR5JTIwbW9kZXJuJTIwYXJjaGl0ZWN0dXJlfGVufDB8fHx8MTc4NjU0Mzg4MHww&ixlib=rb-4.1.0&q=85",
     signup: "/coordinator/signup",
   },
   admin: {
     label: "Administrator portal",
     title: "Administrator sign in",
     subtitle: "Restricted access. Administrator accounts are provisioned, not self-registered.",
-    image:
-      "https://images.unsplash.com/photo-1644088379091-d574269d422f?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1MTN8MHwxfHNlYXJjaHwyfHxkYXRhJTIwYW5hbHl0aWNzJTIwYWJzdHJhY3R8ZW58MHx8fHwxNzg2NTQzODgwfDA&ixlib=rb-4.1.0&q=85",
     signup: null,
   },
 };
@@ -82,7 +76,7 @@ export default function LoginPage({ role }) {
   };
 
   return (
-    <AuthShell label={copy.label} title={copy.title} subtitle={copy.subtitle} image={copy.image}
+    <AuthShell label={copy.label} title={copy.title} subtitle={copy.subtitle}
       footer={
         <div className="flex flex-wrap items-center justify-between gap-3">
           {copy.signup ? (

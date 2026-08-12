@@ -25,7 +25,6 @@ export default function VerifyEmail() {
       label="Email verification"
       title={state.status === "ok" ? "Account activated" : "Verifying your email"}
       subtitle={state.message}
-      image="https://images.unsplash.com/photo-1689366154849-b8e58a995fbc?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NTYxNzV8MHwxfHNlYXJjaHwyfHx1bml2ZXJzaXR5JTIwbW9kZXJuJTIwYXJjaGl0ZWN0dXJlfGVufDB8fHx8MTc4NjU0Mzg4MHww&ixlib=rb-4.1.0&q=85"
     >
       <div data-testid={`verify-${state.status}`}>
         {state.status === "loading" ? <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" /> : null}

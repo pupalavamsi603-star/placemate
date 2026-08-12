@@ -1,20 +1,12 @@
 import { Link } from "react-router-dom";
 import { ArrowUpRight, BarChart3, FileCheck2, Hexagon, ShieldCheck } from "lucide-react";
 
-const IMG_STUDENT =
-  "https://images.unsplash.com/photo-1513258496099-48168024aec0?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzNTl8MHwxfHNlYXJjaHwyfHxzdHVkZW50JTIwc3R1ZHlpbmclMjBsYXB0b3B8ZW58MHx8fHwxNzg2NTQzODgwfDA&ixlib=rb-4.1.0&q=85";
-const IMG_UNIVERSITY =
-  "https://images.unsplash.com/photo-1689366154849-b8e58a995fbc?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NTYxNzV8MHwxfHNlYXJjaHwyfHx1bml2ZXJzaXR5JTIwbW9kZXJuJTIwYXJjaGl0ZWN0dXJlfGVufDB8fHx8MTc4NjU0Mzg4MHww&ixlib=rb-4.1.0&q=85";
-const IMG_DATA =
-  "https://images.unsplash.com/photo-1644088379091-d574269d422f?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA1MTN8MHwxfHNlYXJjaHwyfHxkYXRhJTIwYW5hbHl0aWNzJTIwYWJzdHJhY3R8ZW58MHx8fHwxNzg2NTQzODgwfDA&ixlib=rb-4.1.0&q=85";
-
 const ROLES = [
   {
     key: "student",
     label: "01 / Student",
     title: "Build a placement profile",
     copy: "Upload your resume, take skill assessments and see exactly which gaps stand between you and your target role.",
-    image: IMG_STUDENT,
     login: "/student/login",
     signup: "/student/signup",
     icon: BarChart3,
@@ -24,7 +16,6 @@ const ROLES = [
     label: "02 / Placement Coordinator",
     title: "Monitor your department",
     copy: "Verified access to your own institution and department only. Review resumes, mark readiness, publish openings.",
-    image: IMG_UNIVERSITY,
     login: "/coordinator/login",
     signup: "/coordinator/signup",
     icon: FileCheck2,
@@ -34,7 +25,6 @@ const ROLES = [
     label: "03 / Administrator",
     title: "Govern the ecosystem",
     copy: "Manage approved institutions and verified domains, disable accounts and review the full audit trail.",
-    image: IMG_DATA,
     login: "/admin/login",
     signup: null,
     icon: ShieldCheck,
@@ -131,7 +121,6 @@ export default function Landing() {
 
           <div className="relative hidden lg:block">
             <div className="absolute inset-x-6 top-8 h-full overflow-hidden border border-border bg-[#0A0A0A] grain">
-              <img src={IMG_DATA} alt="Skill gap analytics" className="h-72 w-full object-cover opacity-60" />
               <div className="h-px w-full beam" />
               <div className="space-y-4 p-8">
                 <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-volt">Sample readiness output</p>
@@ -168,15 +157,8 @@ export default function Landing() {
             const Icon = role.icon;
             return (
               <article key={role.key} className="group flex flex-col bg-card" data-testid={`entry-${role.key}`}>
-                <div className="relative h-44 overflow-hidden bg-[#0A0A0A]">
-                  <img
-                    src={role.image}
-                    alt=""
-                    className="h-full w-full object-cover opacity-55 transition-transform duration-500 group-hover:scale-105"
-                  />
-                  <Icon className="absolute bottom-4 left-6 h-6 w-6 text-volt" strokeWidth={2} />
-                </div>
                 <div className="flex flex-1 flex-col p-8">
+                  <Icon className="mb-6 h-6 w-6 text-volt" strokeWidth={2} />
                   <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">{role.label}</p>
                   <h3 className="mt-3 font-display text-2xl font-semibold tracking-tight">{role.title}</h3>
                   <p className="mt-3 flex-1 text-sm leading-relaxed text-muted-foreground">{role.copy}</p>
