@@ -113,3 +113,26 @@
         display: contents !important;
     }
 }
+
+/* Roadmap PDF export: the browser's own print-to-PDF, scoped to the roadmap so
+   no PDF library is needed. Toggled by RoadmapTab via a body class. */
+@media print {
+    body.printing-roadmap * {
+        visibility: hidden;
+    }
+    body.printing-roadmap #roadmap-print,
+    body.printing-roadmap #roadmap-print * {
+        visibility: visible;
+    }
+    body.printing-roadmap #roadmap-print {
+        position: absolute;
+        left: 0;
+        top: 0;
+        width: 100%;
+        padding: 0;
+    }
+    body.printing-roadmap #roadmap-print article {
+        break-inside: avoid;
+        page-break-inside: avoid;
+    }
+}
