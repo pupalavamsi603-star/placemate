@@ -38,7 +38,7 @@ export default function Landing() {
         <div className="mx-auto flex max-w-[1400px] items-center justify-between px-6 py-4">
           <div className="flex items-center gap-2">
             <Hexagon className="h-5 w-5" strokeWidth={2.5} />
-            <span className="font-display text-lg font-semibold tracking-tight">PlaceMet</span>
+            <span className="font-display text-lg font-semibold tracking-tight">PlaceMate</span>
           </div>
           <nav className="flex items-center gap-1 font-mono text-[11px] uppercase tracking-[0.16em]">
             <Link

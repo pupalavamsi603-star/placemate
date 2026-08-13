@@ -80,3 +80,6 @@ memory/test_credentials.md
 
 # Mobile development
 android-sdk/
+
+# Appended by .git/hooks/pre-commit (file >90M); already covered by node_modules/ and .cache/
+frontend/node_modules/.cache/default-development/0.pack
