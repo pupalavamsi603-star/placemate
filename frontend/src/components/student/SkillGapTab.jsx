@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Loader2, Sparkles } from "lucide-react";
@@ -6,10 +6,29 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import ReadinessBadge from "@/components/ReadinessBadge";
 import { api, formatApiError } from "@/lib/api";
+import { gapLevel, severity } from "@/lib/readiness";
 
 export const SkillGapTab = ({ profile, report, roles, readiness, onAnalyzed }) => {
   const [role, setRole] = useState(profile.target_role || roles[0] || "");
   const [running, setRunning] = useState(false);
+  // Per-skill recommendations live on the skill_gaps rows, which /student/progress
+  // exposes keyed by skill — the report itself only carries a flat list.
+  const [advice, setAdvice] = useState({});
+
+  const loadAdvice = useCallback(async () => {
+    try {
+      const { data } = await api.get("/student/progress");
+      setAdvice(
+        Object.fromEntries((data.items || []).filter((i) => i.recommendation).map((i) => [i.skill, i.recommendation]))
+      );
+    } catch {
+      setAdvice({});
+    }
+  }, []);
+
+  useEffect(() => {
+    loadAdvice();
+  }, [loadAdvice, report?.id]);
 
   const run = async () => {
     setRunning(true);
@@ -137,22 +156,57 @@ export const SkillGapTab = ({ profile, report, roles, readiness, onAnalyzed }) =
           </section>
 
           <section className="border border-border bg-card">
-            <h3 className="border-b border-border p-6 font-display text-lg font-semibold tracking-tight">
-              Gap breakdown
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-border p-6">
+              <h3 className="font-display text-lg font-semibold tracking-tight">Gap breakdown</h3>
+              <div className="flex flex-wrap items-center gap-4 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+                <span className="flex items-center gap-1.5"><span className="h-2 w-4 bg-destructive" /> Critical</span>
+                <span className="flex items-center gap-1.5"><span className="h-2 w-4 bg-amber-500" /> Moderate</span>
+                <span className="flex items-center gap-1.5"><span className="h-2 w-4 bg-success" /> On track</span>
+              </div>
+            </div>
             <div className="grid gap-px bg-border sm:grid-cols-2 lg:grid-cols-4">
-              {report.gaps.map((gap) => (
-                <div key={gap.skill} className="bg-card p-6" data-testid={`gap-${gap.skill.replace(/[^a-z]/gi, "-").toLowerCase()}`}>
-                  <p className="text-sm font-medium">{gap.skill}</p>
-                  <p className="mt-3 font-mono text-2xl font-bold">
-                    {gap.current}
-                    <span className="text-sm font-normal text-muted-foreground">/{gap.required}</span>
-                  </p>
-                  <p className={`mt-2 font-mono text-[10px] uppercase tracking-widest ${gap.gap > 0 ? "text-destructive" : "text-success"}`}>
-                    {gap.gap > 0 ? `gap ${gap.gap}` : "requirement met"}
-                  </p>
-                </div>
-              ))}
+              {report.gaps.map((gap) => {
+                const level = gapLevel(gap);
+                const tone = severity(level);
+                const tip = advice[gap.skill];
+                return (
+                  <div
+                    key={gap.skill}
+                    className="bg-card p-6"
+                    data-testid={`gap-${gap.skill.replace(/[^a-z]/gi, "-").toLowerCase()}`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-sm font-medium leading-snug">{gap.skill}</p>
+                      <span
+                        className={`shrink-0 border px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-widest ${tone.chip}`}
+                        data-testid={`gap-priority-${gap.skill.replace(/[^a-z]/gi, "-").toLowerCase()}`}
+                      >
+                        {tone.priority}
+                      </span>
+                    </div>
+
+                    <p className="mt-3 font-mono text-2xl font-bold">
+                      {gap.current}
+                      <span className="text-sm font-normal text-muted-foreground">/{gap.required}</span>
+                    </p>
+
+                    {/* 0-100 gap score, coloured by severity. The number is always
+                        present so severity never depends on colour alone. */}
+                    <div className="mt-3 h-1.5 w-full bg-muted">
+                      <div className={`h-full ${tone.bar}`} style={{ width: `${level}%` }} />
+                    </div>
+                    <p className={`mt-2 font-mono text-[10px] uppercase tracking-widest ${tone.text}`}>
+                      {level > 0 ? `gap ${level}% · ${tone.label}` : "requirement met"}
+                    </p>
+
+                    {tip ? (
+                      <p className="mt-3 border-t border-border pt-3 text-xs leading-relaxed text-muted-foreground">
+                        {tip}
+                      </p>
+                    ) : null}
+                  </div>
+                );
+              })}
             </div>
           </section>
         </>

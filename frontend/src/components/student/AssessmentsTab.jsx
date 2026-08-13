@@ -89,9 +89,52 @@ export const AssessmentsTab = ({ onGraded }) => {
                 </div>
               ))}
             </div>
-            <p className="mt-8 text-sm text-muted-foreground">
-              Run the skill-gap analysis to convert these levels into a readiness score.
-            </p>
+
+            {/* The backend re-runs the analysis on submit and returns the new score,
+                so the improvement is shown here rather than making the student go
+                and press "analyse" themselves. */}
+            {result.refreshed_report ? (
+              <div
+                className="mt-8 flex flex-wrap items-center gap-6 border border-border bg-[#0A0A0A] p-6 text-white"
+                data-testid="assessment-score-update"
+              >
+                <div>
+                  <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-volt">Readiness updated</p>
+                  <p className="mt-3 font-mono text-4xl font-bold leading-none">
+                    {result.refreshed_report.overall_score}
+                    <span className="text-base font-normal text-white/40">/100</span>
+                  </p>
+                </div>
+                <div>
+                  <p className="font-mono text-[10px] uppercase tracking-widest text-white/40">Change</p>
+                  <p
+                    className={`mt-2 font-mono text-2xl font-bold ${
+                      result.refreshed_report.delta > 0
+                        ? "text-volt"
+                        : result.refreshed_report.delta < 0
+                          ? "text-red-400"
+                          : "text-white/60"
+                    }`}
+                  >
+                    {result.refreshed_report.delta > 0 ? "+" : ""}
+                    {result.refreshed_report.delta}
+                  </p>
+                </div>
+                <div>
+                  <p className="font-mono text-[10px] uppercase tracking-widest text-white/40">Was</p>
+                  <p className="mt-2 font-mono text-2xl font-bold text-white/60">
+                    {result.refreshed_report.previous_score}
+                  </p>
+                </div>
+                <p className="font-mono text-[10px] uppercase tracking-widest text-white/40">
+                  {result.refreshed_report.readiness.replace(/_/g, " ")}
+                </p>
+              </div>
+            ) : (
+              <p className="mt-8 text-sm text-muted-foreground">
+                Run the skill-gap analysis to convert these levels into a readiness score.
+              </p>
+            )}
           </div>
         ) : (
           <div className="divide-y divide-border">

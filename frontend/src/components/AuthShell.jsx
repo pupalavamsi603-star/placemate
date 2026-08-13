@@ -1,8 +1,15 @@
 import { Link } from "react-router-dom";
 import { ArrowLeft, Hexagon } from "lucide-react";
 
+// Tailwind's rounded-sm/md/lg are all derived from --radius, so raising it here
+// curves every control on every auth page (login, signup, forgot/reset, verify)
+// in one place — no edits to the shared shadcn primitives, and the dashboards
+// keep the global 0.25rem.
 export const AuthShell = ({ label, title, subtitle, children, footer }) => (
-  <div className="flex min-h-screen flex-col items-center justify-center bg-background px-6 py-12">
+  <div
+    style={{ "--radius": "0.875rem" }}
+    className="flex min-h-screen flex-col items-center justify-center bg-background px-6 py-12"
+  >
     <div className="w-full max-w-md rise">
       <div className="mb-10 flex items-center justify-between">
         <Link to="/" className="flex items-center gap-2" data-testid="auth-home-link">

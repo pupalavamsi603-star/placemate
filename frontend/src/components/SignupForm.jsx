@@ -175,9 +175,16 @@ export const SignupForm = ({ role, label, title, subtitle, image, loginPath, con
               <SelectTrigger className="mt-2 h-11 rounded-sm" data-testid="signup-department">
                 <SelectValue placeholder="Select department" />
               </SelectTrigger>
-              <SelectContent>
+              {/* Radix portals the dropdown outside AuthShell, so it cannot inherit
+                  the shell's --radius — matched to the trigger explicitly. */}
+              <SelectContent className="rounded-xl">
                 {DEPARTMENTS.map((d) => (
-                  <SelectItem key={d} value={d} data-testid={`department-option-${d.replace(/\s+/g, "-").toLowerCase()}`}>
+                  <SelectItem
+                    key={d}
+                    value={d}
+                    className="rounded-[8px]"
+                    data-testid={`department-option-${d.replace(/\s+/g, "-").toLowerCase()}`}
+                  >
                     {d}
                   </SelectItem>
                 ))}
@@ -193,9 +200,9 @@ export const SignupForm = ({ role, label, title, subtitle, image, loginPath, con
             <SelectTrigger className="mt-2 h-11 rounded-sm" data-testid="signup-institution">
               <SelectValue placeholder="Select your institution" />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className="rounded-xl">
               {institutions.map((i) => (
-                <SelectItem key={i.id} value={i.id} data-testid={`institution-option-${i.code}`}>
+                <SelectItem key={i.id} value={i.id} className="rounded-[8px]" data-testid={`institution-option-${i.code}`}>
                   {i.name} — @{i.domains.join(", @")}
                 </SelectItem>
               ))}
