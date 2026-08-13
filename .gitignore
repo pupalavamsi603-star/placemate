@@ -31,9 +31,18 @@ dist/
 dist
 
 # Environment files (comprehensive coverage)
+.env
+.env.*
+!.env.example
+backend/.env
+frontend/.env
 
 *token.json*
 *credentials.json*
+
+# ChromaDB vector store — generated locally, rebuilt on startup
+.chroma/
+backend/.chroma/
 
 # Logs and debug files
 npm-debug.log*

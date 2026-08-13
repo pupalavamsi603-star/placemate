@@ -1,4 +1,4 @@
-"""PlacementIQ backend regression tests.
+"""PlaceMate backend regression tests.
 
 Uses public REACT_APP_BACKEND_URL. Rate-limit test is kept LAST and uses a
 throwaway email so demo accounts are not locked out.

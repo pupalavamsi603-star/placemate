@@ -1,6 +1,8 @@
 import axios from "axios";
 
-const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
+// Vite exposes env vars as import.meta.env.VITE_*; REACT_APP_* is kept as a
+// fallback so an existing .env still works during the migration.
+const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || import.meta.env.VITE_REACT_APP_BACKEND_URL;
 
 export const API = `${BACKEND_URL}/api`;
 export const TOKEN_KEY = "piq_token";

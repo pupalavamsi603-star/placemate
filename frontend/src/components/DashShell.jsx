@@ -18,7 +18,7 @@ export const DashShell = ({ scopeLabel, children, tabs }) => {
         <div className="mx-auto flex max-w-[1400px] items-center justify-between gap-6 px-6 py-4">
           <div className="flex items-center gap-3">
             <Hexagon className="h-5 w-5" strokeWidth={2.5} />
-            <span className="font-display text-base font-semibold tracking-tight">PlacementIQ</span>
+            <span className="font-display text-base font-semibold tracking-tight">PlaceMate</span>
             <span className="hidden font-mono text-[10px] uppercase tracking-[0.18em] text-muted-foreground sm:inline">
               / {user?.role}
             </span>

@@ -18,7 +18,7 @@ def send_email(to: str, subject: str, body: str) -> None:
 def send_verification(to: str, name: str, token: str) -> None:
     send_email(
         to,
-        "Verify your PlacementIQ account",
+        "Verify your PlaceMate account",
         f"Hi {name},\n\nVerify your account: /verify-email?token={token}\nThis link expires in 24 hours.",
     )
 
@@ -26,6 +26,6 @@ def send_verification(to: str, name: str, token: str) -> None:
 def send_reset(to: str, token: str) -> None:
     send_email(
         to,
-        "Reset your PlacementIQ password",
+        "Reset your PlaceMate password",
         f"Reset your password: /reset-password?token={token}\nThis link expires in 60 minutes and can be used once.",
     )

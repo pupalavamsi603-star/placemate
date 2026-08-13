@@ -194,7 +194,7 @@ export default function Landing() {
       <footer className="border-t border-border bg-[#0A0A0A] px-6 py-10">
         <div className="mx-auto flex max-w-[1400px] flex-wrap items-center justify-between gap-4">
           <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-white/40">
-            PlacementIQ · Sensitive student data hidden by default
+            PlaceMate · Sensitive student data hidden by default
           </p>
           <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-white/40">
             Resume access is consent-gated and audited

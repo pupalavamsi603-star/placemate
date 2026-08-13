@@ -1,6 +1,6 @@
-import re
-
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from auth import (
     check_lock,
@@ -16,18 +16,16 @@ from auth import (
     register_failure,
     verify_password,
 )
-from database import db
+from database import get_session
+from db_models import Institution, LoginAttempt, StudentProfile, User
 from mailer import is_mock, send_reset, send_verification
 from models import (
     CoordinatorRegister,
     EmailRequest,
-    Institution,
     LoginRequest,
     ResetPasswordRequest,
-    StudentProfile,
     StudentRegister,
     TokenRequest,
-    User,
 )
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -40,8 +38,16 @@ def set_cookie(response: Response, token: str) -> None:
     )
 
 
-async def validate_institution(institution_id: str, email: str) -> Institution:
-    institution = Institution.from_mongo(await db.institutions.find_one({"_id": institution_id, "is_active": True}))
+async def get_user_by_email(session: AsyncSession, email: str) -> User | None:
+    return (await session.execute(select(User).where(User.email == email))).scalar_one_or_none()
+
+
+async def validate_institution(session: AsyncSession, institution_id: str, email: str) -> Institution:
+    institution = (
+        await session.execute(
+            select(Institution).where(Institution.id == institution_id, Institution.is_active.is_(True))
+        )
+    ).scalar_one_or_none()
     if not institution:
         raise HTTPException(status_code=400, detail="Select a valid approved institution")
     domain = email.split("@")[-1].lower()
@@ -53,15 +59,15 @@ async def validate_institution(institution_id: str, email: str) -> Institution:
     return institution
 
 
-async def create_account(payload, role: str) -> dict:
+async def create_account(session: AsyncSession, payload, role: str) -> dict:
     if payload.password != payload.confirm_password:
         raise HTTPException(status_code=400, detail="Passwords do not match")
     if not payload.consent_accepted:
         raise HTTPException(status_code=400, detail="You must accept the terms and privacy notice")
     email = payload.email.lower().strip()
-    if await db.users.find_one({"email": email}):
+    if await get_user_by_email(session, email):
         raise HTTPException(status_code=400, detail="An account with this email already exists")
-    institution = await validate_institution(payload.institution_id, email)
+    institution = await validate_institution(session, payload.institution_id, email)
     if not payload.department.strip():
         raise HTTPException(status_code=400, detail="Department is required")
 
@@ -75,12 +81,15 @@ async def create_account(payload, role: str) -> dict:
         department=payload.department.strip(),
         consent_accepted=True,
     )
-    await db.users.insert_one(user.to_mongo())
+    session.add(user)
+    await session.flush()
     if role == "student":
-        profile = StudentProfile(user_id=user.id, institution_id=institution.id, department=user.department)
-        await db.students.insert_one(profile.to_mongo())
+        session.add(
+            StudentProfile(user_id=user.id, institution_id=institution.id, department=user.department)
+        )
+        await session.flush()
 
-    token = await issue_email_token(user.id, "verify", ttl_minutes=60 * 24)
+    token = await issue_email_token(session, user.id, "verify", ttl_minutes=60 * 24)
     send_verification(email, user.name, token)
     result = {
         "message": "Account created. Verify your email to activate your account.",
@@ -94,33 +103,39 @@ async def create_account(payload, role: str) -> dict:
 
 
 @router.get("/institutions")
-async def list_institutions():
-    docs = await db.institutions.find({"is_active": True}).sort("name", 1).to_list(200)
-    return [
-        {"id": i.id, "name": i.name, "code": i.code, "domains": i.domains}
-        for i in (Institution.from_mongo(d) for d in docs)
-    ]
+async def list_institutions(session: AsyncSession = Depends(get_session)):
+    rows = (
+        await session.execute(
+            select(Institution).where(Institution.is_active.is_(True)).order_by(Institution.name)
+        )
+    ).scalars()
+    return [{"id": i.id, "name": i.name, "code": i.code, "domains": i.domains} for i in rows]
 
 
 @router.post("/register/student")
-async def register_student(payload: StudentRegister):
-    return await create_account(payload, "student")
+async def register_student(payload: StudentRegister, session: AsyncSession = Depends(get_session)):
+    return await create_account(session, payload, "student")
 
 
 @router.post("/register/coordinator")
-async def register_coordinator(payload: CoordinatorRegister):
-    return await create_account(payload, "coordinator")
+async def register_coordinator(payload: CoordinatorRegister, session: AsyncSession = Depends(get_session)):
+    return await create_account(session, payload, "coordinator")
 
 
 @router.post("/login")
-async def login(payload: LoginRequest, request: Request, response: Response):
+async def login(
+    payload: LoginRequest,
+    request: Request,
+    response: Response,
+    session: AsyncSession = Depends(get_session),
+):
     email = payload.email.lower().strip()
     if payload.role not in ("student", "coordinator", "admin"):
         raise HTTPException(status_code=400, detail="Invalid login portal")
     identifier = f"{client_ip(request)}:{email}"
     await check_lock(identifier)
 
-    user = User.from_mongo(await db.users.find_one({"email": email}))
+    user = await get_user_by_email(session, email)
     if not user or not verify_password(payload.password, user.password_hash) or user.role != payload.role:
         await register_failure(identifier)
         raise HTTPException(status_code=401, detail="Invalid email or password for this portal")
@@ -132,7 +147,7 @@ async def login(payload: LoginRequest, request: Request, response: Response):
     await clear_failures(identifier)
     token = create_access_token(user.id, user.email, user.role)
     set_cookie(response, token)
-    await log_action(user, "login")
+    await log_action(session, user, "login")
     return {"access_token": token, "user": public_user(user)}
 
 
@@ -143,35 +158,37 @@ async def logout(response: Response):
 
 
 @router.get("/me")
-async def me(request: Request):
-    user = await get_current_user(request)
+async def me(user: User = Depends(get_current_user), session: AsyncSession = Depends(get_session)):
     data = public_user(user)
     if user.institution_id:
-        institution = Institution.from_mongo(await db.institutions.find_one({"_id": user.institution_id}))
+        institution = await session.get(Institution, user.institution_id)
         data["institution_name"] = institution.name if institution else None
     return data
 
 
 @router.post("/verify-email")
-async def verify_email(payload: TokenRequest):
-    user_id = await consume_email_token(payload.token, "verify")
+async def verify_email(payload: TokenRequest, session: AsyncSession = Depends(get_session)):
+    user_id = await consume_email_token(session, payload.token, "verify")
     if not user_id:
         raise HTTPException(status_code=400, detail="This verification link is invalid, expired or already used")
-    await db.users.update_one({"_id": user_id}, {"$set": {"is_verified": True}})
-    user = User.from_mongo(await db.users.find_one({"_id": user_id}))
+    user = await session.get(User, user_id)
+    user.is_verified = True
+    await session.flush()
     return {"message": "Email verified. You can now sign in.", "role": user.role}
 
 
 @router.post("/resend-verification")
-async def resend_verification(payload: EmailRequest, request: Request):
+async def resend_verification(
+    payload: EmailRequest, request: Request, session: AsyncSession = Depends(get_session)
+):
     email = payload.email.lower().strip()
     ip = client_ip(request)
     await check_lock(f"resend:{ip}:{email}", max_attempts=5)
     await register_failure(f"resend:{ip}:{email}", max_attempts=5)
-    user = User.from_mongo(await db.users.find_one({"email": email}))
+    user = await get_user_by_email(session, email)
     result = {"message": "If the account exists and is unverified, a new link has been sent."}
     if user and not user.is_verified:
-        token = await issue_email_token(user.id, "verify", ttl_minutes=60 * 24)
+        token = await issue_email_token(session, user.id, "verify", ttl_minutes=60 * 24)
         send_verification(email, user.name, token)
         if is_mock():
             result["verification_token"] = token
@@ -179,16 +196,18 @@ async def resend_verification(payload: EmailRequest, request: Request):
 
 
 @router.post("/forgot-password")
-async def forgot_password(payload: EmailRequest, request: Request):
+async def forgot_password(
+    payload: EmailRequest, request: Request, session: AsyncSession = Depends(get_session)
+):
     email = payload.email.lower().strip()
     identifier = f"reset:{client_ip(request)}:{email}"
     await check_lock(identifier, max_attempts=4)
     await register_failure(identifier, max_attempts=4)
 
-    user = User.from_mongo(await db.users.find_one({"email": email}))
+    user = await get_user_by_email(session, email)
     result = {"message": GENERIC_RESET_MSG}
     if user and not user.is_disabled:
-        token = await issue_email_token(user.id, "reset", ttl_minutes=60)
+        token = await issue_email_token(session, user.id, "reset", ttl_minutes=60)
         send_reset(email, token)
         if is_mock():
             result["reset_token"] = token
@@ -196,12 +215,15 @@ async def forgot_password(payload: EmailRequest, request: Request):
 
 
 @router.post("/reset-password")
-async def reset_password(payload: ResetPasswordRequest):
-    user_id = await consume_email_token(payload.token, "reset")
+async def reset_password(payload: ResetPasswordRequest, session: AsyncSession = Depends(get_session)):
+    user_id = await consume_email_token(session, payload.token, "reset")
     if not user_id:
         raise HTTPException(status_code=400, detail="This reset link is invalid, expired or already used")
-    await db.users.update_one({"_id": user_id}, {"$set": {"password_hash": hash_password(payload.new_password)}})
-    account = User.from_mongo(await db.users.find_one({"_id": user_id}))
-    if account:
-        await db.login_attempts.delete_many({"_id": {"$regex": f":{re.escape(account.email)}$"}})
+    account = await session.get(User, user_id)
+    account.password_hash = hash_password(payload.new_password)
+    # Clear lockouts for this account only — never every account sharing the IP.
+    await session.execute(
+        delete(LoginAttempt).where(LoginAttempt.identifier.endswith(f":{account.email}", autoescape=True))
+    )
+    await session.flush()
     return {"message": "Password updated. You can now sign in."}

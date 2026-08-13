@@ -1,45 +1,76 @@
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from auth import log_action, require_role
-from database import db
-from models import AuditLog, DisableRequest, Institution, InstitutionInput, User, now_iso
+from database import get_session
+from db_models import AuditLog, Institution, User
+from models import DisableRequest, InstitutionInput
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 admin_only = require_role("admin")
 
+AUDIT_FIELDS = (
+    "id", "actor_id", "actor_email", "actor_role", "action",
+    "target_type", "target_id", "meta", "created_at",
+)
+INSTITUTION_FIELDS = ("id", "name", "code", "domains", "is_active", "created_at")
+
+
+def as_dict(obj, fields) -> dict:
+    return {f: getattr(obj, f) for f in fields}
+
+
+async def count(session: AsyncSession, model, *where) -> int:
+    stmt = select(func.count()).select_from(model)
+    if where:
+        stmt = stmt.where(*where)
+    return int(await session.scalar(stmt) or 0)
+
 
 @router.get("/stats")
-async def stats(user: User = Depends(admin_only)):
+async def stats(user: User = Depends(admin_only), session: AsyncSession = Depends(get_session)):
+    from db_models import Job
+
     return {
-        "institutions": await db.institutions.count_documents({}),
-        "students": await db.users.count_documents({"role": "student"}),
-        "coordinators": await db.users.count_documents({"role": "coordinator"}),
-        "unverified": await db.users.count_documents({"is_verified": False, "role": {"$ne": "admin"}}),
-        "disabled": await db.users.count_documents({"is_disabled": True}),
-        "jobs": await db.jobs.count_documents({}),
-        "audit_events": await db.audit_logs.count_documents({}),
+        "institutions": await count(session, Institution),
+        "students": await count(session, User, User.role == "student"),
+        "coordinators": await count(session, User, User.role == "coordinator"),
+        "unverified": await count(session, User, User.is_verified.is_(False), User.role != "admin"),
+        "disabled": await count(session, User, User.is_disabled.is_(True)),
+        "jobs": await count(session, Job),
+        "audit_events": await count(session, AuditLog),
     }
 
 
 @router.get("/institutions")
-async def list_institutions(user: User = Depends(admin_only)):
-    docs = await db.institutions.find().sort("name", 1).to_list(200)
+async def list_institutions(user: User = Depends(admin_only), session: AsyncSession = Depends(get_session)):
+    rows = (await session.execute(select(Institution).order_by(Institution.name))).scalars().all()
     items = []
-    for doc in docs:
-        institution = Institution.from_mongo(doc).model_dump()
-        institution["coordinators"] = await db.users.count_documents(
-            {"role": "coordinator", "institution_id": institution["id"]}
+    for institution in rows:
+        data = as_dict(institution, INSTITUTION_FIELDS)
+        data["coordinators"] = await count(
+            session, User, User.role == "coordinator", User.institution_id == institution.id
         )
-        institution["students"] = await db.users.count_documents({"role": "student", "institution_id": institution["id"]})
-        items.append(institution)
+        data["students"] = await count(
+            session, User, User.role == "student", User.institution_id == institution.id
+        )
+        items.append(data)
     return items
 
 
 @router.post("/institutions")
-async def create_institution(payload: InstitutionInput, user: User = Depends(admin_only)):
-    if await db.institutions.find_one({"name": payload.name}):
+async def create_institution(
+    payload: InstitutionInput,
+    user: User = Depends(admin_only),
+    session: AsyncSession = Depends(get_session),
+):
+    exists = (
+        await session.execute(select(Institution).where(Institution.name == payload.name))
+    ).scalar_one_or_none()
+    if exists:
         raise HTTPException(status_code=400, detail="An institution with this name already exists")
     institution = Institution(
         name=payload.name.strip(),
@@ -47,14 +78,21 @@ async def create_institution(payload: InstitutionInput, user: User = Depends(adm
         domains=[d.strip().lower().lstrip("@") for d in payload.domains if d.strip()],
         is_active=payload.is_active,
     )
-    await db.institutions.insert_one(institution.to_mongo())
-    await log_action(user, "institution_create", "institution", institution.id, {"name": institution.name})
-    return institution.model_dump()
+    session.add(institution)
+    await session.flush()
+    await log_action(session, user, "institution_create", "institution", institution.id, {"name": institution.name})
+    return as_dict(institution, INSTITUTION_FIELDS)
 
 
 @router.put("/institutions/{institution_id}")
-async def update_institution(institution_id: str, payload: InstitutionInput, user: User = Depends(admin_only)):
-    if not await db.institutions.find_one({"_id": institution_id}):
+async def update_institution(
+    institution_id: str,
+    payload: InstitutionInput,
+    user: User = Depends(admin_only),
+    session: AsyncSession = Depends(get_session),
+):
+    institution = await session.get(Institution, institution_id)
+    if not institution:
         raise HTTPException(status_code=404, detail="Institution not found")
     updates = {
         "name": payload.name.strip(),
@@ -62,10 +100,11 @@ async def update_institution(institution_id: str, payload: InstitutionInput, use
         "domains": [d.strip().lower().lstrip("@") for d in payload.domains if d.strip()],
         "is_active": payload.is_active,
     }
-    await db.institutions.update_one({"_id": institution_id}, {"$set": updates})
-    await log_action(user, "institution_update", "institution", institution_id, updates)
-    institution = Institution.from_mongo(await db.institutions.find_one({"_id": institution_id}))
-    return institution.model_dump()
+    for key, value in updates.items():
+        setattr(institution, key, value)
+    await session.flush()
+    await log_action(session, user, "institution_update", "institution", institution_id, updates)
+    return as_dict(institution, INSTITUTION_FIELDS)
 
 
 @router.get("/users")
@@ -73,15 +112,17 @@ async def list_users(
     role: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
     user: User = Depends(admin_only),
+    session: AsyncSession = Depends(get_session),
 ):
-    query = {}
+    stmt = select(User).order_by(User.created_at.desc())
     if role and role != "ALL":
-        query["role"] = role
-    docs = await db.users.find(query).sort("created_at", -1).to_list(500)
-    institutions = {i["_id"]: i["name"] for i in await db.institutions.find().to_list(200)}
+        stmt = stmt.where(User.role == role)
+    rows = (await session.execute(stmt)).scalars().all()
+    institutions = {
+        i.id: i.name for i in (await session.execute(select(Institution))).scalars().all()
+    }
     items = []
-    for doc in docs:
-        account = User.from_mongo(doc)
+    for account in rows:
         if search and search.lower() not in f"{account.name} {account.email}".lower():
             continue
         items.append(
@@ -101,14 +142,21 @@ async def list_users(
 
 
 @router.put("/users/{user_id}/disable")
-async def set_disabled(user_id: str, payload: DisableRequest, user: User = Depends(admin_only)):
-    target = User.from_mongo(await db.users.find_one({"_id": user_id}))
+async def set_disabled(
+    user_id: str,
+    payload: DisableRequest,
+    user: User = Depends(admin_only),
+    session: AsyncSession = Depends(get_session),
+):
+    target = await session.get(User, user_id)
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
     if target.role == "admin":
         raise HTTPException(status_code=400, detail="Administrator accounts cannot be disabled")
-    await db.users.update_one({"_id": user_id}, {"$set": {"is_disabled": payload.is_disabled, "updated_at": now_iso()}})
+    target.is_disabled = payload.is_disabled
+    await session.flush()
     await log_action(
+        session,
         user,
         "account_disable" if payload.is_disabled else "account_enable",
         "user",
@@ -119,12 +167,17 @@ async def set_disabled(user_id: str, payload: DisableRequest, user: User = Depen
 
 
 @router.put("/users/{user_id}/verify")
-async def force_verify(user_id: str, user: User = Depends(admin_only)):
-    target = User.from_mongo(await db.users.find_one({"_id": user_id}))
+async def force_verify(
+    user_id: str,
+    user: User = Depends(admin_only),
+    session: AsyncSession = Depends(get_session),
+):
+    target = await session.get(User, user_id)
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
-    await db.users.update_one({"_id": user_id}, {"$set": {"is_verified": True}})
-    await log_action(user, "manual_verify", "user", user_id, {"email": target.email})
+    target.is_verified = True
+    await session.flush()
+    await log_action(session, user, "manual_verify", "user", user_id, {"email": target.email})
     return {"id": user_id, "is_verified": True}
 
 
@@ -133,7 +186,10 @@ async def audit_logs(
     action: Optional[str] = Query(None),
     limit: int = Query(100, le=500),
     user: User = Depends(admin_only),
+    session: AsyncSession = Depends(get_session),
 ):
-    query = {"action": action} if action and action != "ALL" else {}
-    docs = await db.audit_logs.find(query).sort("created_at", -1).to_list(limit)
-    return [AuditLog.from_mongo(d).model_dump() for d in docs]
+    stmt = select(AuditLog).order_by(AuditLog.created_at.desc()).limit(limit)
+    if action and action != "ALL":
+        stmt = stmt.where(AuditLog.action == action)
+    rows = (await session.execute(stmt)).scalars().all()
+    return [as_dict(row, AUDIT_FIELDS) for row in rows]

@@ -7,7 +7,7 @@ export const AuthShell = ({ label, title, subtitle, children, footer }) => (
       <div className="mb-10 flex items-center justify-between">
         <Link to="/" className="flex items-center gap-2" data-testid="auth-home-link">
           <Hexagon className="h-5 w-5 text-volt" strokeWidth={2.5} />
-          <span className="font-display text-lg font-semibold tracking-tight">PlacementIQ</span>
+          <span className="font-display text-lg font-semibold tracking-tight">PlaceMate</span>
         </Link>
         <Link
           to="/"

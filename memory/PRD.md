@@ -1,4 +1,4 @@
-# PlacementIQ — AI Skill-Gap and Placement Readiness Ecosystem
+# PlaceMate — AI Skill-Gap and Placement Readiness Ecosystem
 
 ## Original problem statement
 A web app where students build placement profiles and receive skill-gap/readiness insights, while

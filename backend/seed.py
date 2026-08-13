@@ -2,10 +2,12 @@ import logging
 import os
 import random
 
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from ai_service import compute_gaps, compute_overall, fallback_narrative, readiness_from_score
 from auth import hash_password
-from database import db
-from models import (
+from db_models import (
     Application,
     AssessmentAttempt,
     Institution,
@@ -13,8 +15,8 @@ from models import (
     SkillGapReport,
     StudentProfile,
     User,
-    now_iso,
 )
+from models import now_iso
 
 logger = logging.getLogger(__name__)
 
@@ -64,24 +66,35 @@ SKILL_POOL = [
 ]
 
 
-async def seed_admin():
+async def _find_user(session: AsyncSession, email: str) -> User | None:
+    return (await session.execute(select(User).where(User.email == email))).scalar_one_or_none()
+
+
+async def seed_admin(session: AsyncSession) -> None:
     email = os.environ["ADMIN_EMAIL"].lower()
     password = os.environ["ADMIN_PASSWORD"]
-    existing = await db.users.find_one({"email": email})
-    if existing:
+    if await _find_user(session, email):
         return
-    admin = User(email=email, password_hash=hash_password(password), name="Platform Admin", role="admin",
-                 is_verified=True, consent_accepted=True)
-    await db.users.insert_one(admin.to_mongo())
+    session.add(
+        User(
+            email=email, password_hash=hash_password(password), name="Platform Admin", role="admin",
+            is_verified=True, consent_accepted=True,
+        )
+    )
+    await session.flush()
 
 
-async def seed_demo():
+async def seed_demo(session: AsyncSession) -> None:
     for spec in INSTITUTIONS:
-        if not await db.institutions.find_one({"name": spec["name"]}):
-            await db.institutions.insert_one(Institution(**spec).to_mongo())
+        exists = (
+            await session.execute(select(Institution).where(Institution.name == spec["name"]))
+        ).scalar_one_or_none()
+        if not exists:
+            session.add(Institution(**spec))
+    await session.flush()
 
-    nit = Institution.from_mongo(await db.institutions.find_one({"code": "NIT"}))
-    if await db.users.find_one({"email": "priya.sharma@nit.edu"}):
+    nit = (await session.execute(select(Institution).where(Institution.code == "NIT"))).scalar_one()
+    if await _find_user(session, "priya.sharma@nit.edu"):
         return
 
     coordinator = User(
@@ -89,30 +102,34 @@ async def seed_demo():
         role="coordinator", phone="+91 98200 11223", institution_id=nit.id, department="Computer Science",
         is_verified=True, consent_accepted=True,
     )
-    await db.users.insert_one(coordinator.to_mongo())
+    session.add(coordinator)
+    await session.flush()
 
     jobs = [
         Job(
             institution_id=nit.id, created_by=coordinator.id, title="Backend Engineer - Graduate Programme",
-            company="Northwind Systems", description="Build and scale distributed payment services in Python and Go. 12-week structured onboarding.",
+            company="Northwind Systems",
+            description="Build and scale distributed payment services in Python and Go. 12-week structured onboarding.",
             location="Bengaluru", ctc="INR 14.5 LPA", departments=["Computer Science"],
             required_skills=["Data Structures", "Algorithms", "Databases"], min_cgpa=7.0, deadline="2026-08-15",
         ),
         Job(
             institution_id=nit.id, created_by=coordinator.id, title="Full Stack Developer Intern",
-            company="Lumen Labs", description="Ship product features across React and FastAPI with a senior mentor pairing weekly.",
+            company="Lumen Labs",
+            description="Ship product features across React and FastAPI with a senior mentor pairing weekly.",
             location="Remote (India)", ctc="INR 60,000 / month", departments=["Computer Science", "Electronics"],
             required_skills=["Web Development", "Databases"], min_cgpa=6.5, deadline="2026-07-30",
         ),
         Job(
             institution_id=nit.id, created_by=coordinator.id, title="Data Analyst - Campus Hire",
-            company="Vertex Analytics", description="Own reporting pipelines and executive dashboards for retail clients.",
+            company="Vertex Analytics",
+            description="Own reporting pipelines and executive dashboards for retail clients.",
             location="Pune", ctc="INR 9 LPA", departments=["Computer Science"],
             required_skills=["Statistics", "Databases", "Communication"], min_cgpa=7.0, deadline="2026-09-01",
         ),
     ]
-    for job in jobs:
-        await db.jobs.insert_one(job.to_mongo())
+    session.add_all(jobs)
+    await session.flush()
 
     random.seed(7)
     for spec in DEMO_STUDENTS:
@@ -121,7 +138,8 @@ async def seed_demo():
             phone="+91 90000 00000", institution_id=nit.id, department=spec["department"], is_verified=True,
             consent_accepted=True,
         )
-        await db.users.insert_one(student.to_mongo())
+        session.add(student)
+        await session.flush()
 
         profile = StudentProfile(
             user_id=student.id, institution_id=nit.id, department=spec["department"], roll_number=spec["roll"],
@@ -130,7 +148,7 @@ async def seed_demo():
             skills=spec["skills"], projects_count=spec["projects"], internships_count=spec["internships"],
             share_consent=True,
         )
-        await db.students.insert_one(profile.to_mongo())
+        session.add(profile)
 
         levels = {}
         for skill in SKILL_POOL:
@@ -144,30 +162,38 @@ async def seed_demo():
         ]:
             scores = {s: levels[s] for s in skills}
             correct = int(round(sum(scores.values()) / (5 * len(skills)) * len(skills) * 2))
-            await db.assessment_attempts.insert_one(
+            session.add(
                 AssessmentAttempt(
                     user_id=student.id, assessment_id=assessment_id, correct=correct,
                     total=len(skills) * 2, skill_scores=scores,
-                ).to_mongo()
+                )
             )
 
         computed = compute_gaps(spec["role"], levels)
-        score = compute_overall(computed["skill_match"], profile.model_dump(), 4)
+        profile_dict = {
+            "roll_number": profile.roll_number, "degree": profile.degree,
+            "graduation_year": profile.graduation_year, "cgpa": profile.cgpa,
+            "target_role": profile.target_role, "headline": profile.headline, "skills": profile.skills,
+            "projects_count": profile.projects_count, "internships_count": profile.internships_count,
+            "resume_file_id": profile.resume_file_id,
+        }
+        score = compute_overall(computed["skill_match"], profile_dict, 4)
         narrative = fallback_narrative(spec["role"], computed["gaps"], score)
-        await db.skill_gap_reports.insert_one(
+        session.add(
             SkillGapReport(
                 user_id=student.id, target_role=spec["role"], overall_score=score,
                 readiness=readiness_from_score(score), gaps=computed["gaps"], strengths=computed["strengths"],
                 recommendations=narrative["recommendations"], summary=narrative["summary"],
                 provider=narrative["provider"],
-            ).to_mongo()
+            )
         )
 
         if spec["cgpa"] >= 7.0:
-            await db.applications.insert_one(
+            session.add(
                 Application(
                     job_id=jobs[0].id, student_id=student.id, institution_id=nit.id, department=spec["department"]
-                ).to_mongo()
+                )
             )
 
+    await session.flush()
     logger.info("Demo data seeded at %s", now_iso())

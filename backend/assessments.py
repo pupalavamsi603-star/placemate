@@ -69,6 +69,7 @@ def _q(qid, skill, text, options, answer):
 ASSESSMENTS = [
     {
         "id": "core-cs",
+        "kind": "coding",
         "title": "Core Computer Science",
         "description": "Data structures, algorithms, OS, networks and databases fundamentals.",
         "duration_minutes": 15,
@@ -89,6 +90,7 @@ ASSESSMENTS = [
     },
     {
         "id": "aptitude-comm",
+        "kind": "aptitude",
         "title": "Aptitude & Communication",
         "description": "Quantitative reasoning, logic and professional communication.",
         "duration_minutes": 12,
@@ -105,6 +107,7 @@ ASSESSMENTS = [
     },
     {
         "id": "data-ml",
+        "kind": "coding",
         "title": "Statistics & Machine Learning",
         "description": "Probability, statistics and applied ML foundations.",
         "duration_minutes": 12,
@@ -121,6 +124,7 @@ ASSESSMENTS = [
     },
     {
         "id": "web-cloud",
+        "kind": "coding",
         "title": "Web Development & Cloud",
         "description": "Modern web stacks, APIs, containers and deployment.",
         "duration_minutes": 12,
@@ -149,6 +153,7 @@ def public_assessment(assessment: dict, include_answers: bool = False) -> dict:
         questions.append(item)
     return {
         "id": assessment["id"],
+        "kind": assessment.get("kind", "aptitude"),
         "title": assessment["title"],
         "description": assessment["description"],
         "duration_minutes": assessment["duration_minutes"],

@@ -204,6 +204,10 @@ class AnalyzeRequest(BaseModel):
     target_role: Optional[str] = None
 
 
+class ProgressUpdate(BaseModel):
+    status: str  # pending | in_progress | completed
+
+
 class ReadinessUpdate(BaseModel):
     readiness: str
     note: Optional[str] = None
