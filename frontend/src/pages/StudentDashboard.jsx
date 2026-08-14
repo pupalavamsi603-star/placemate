@@ -7,6 +7,7 @@ import ProfileTab from "@/components/student/ProfileTab";
 import ResumeTab from "@/components/student/ResumeTab";
 import AssessmentsTab from "@/components/student/AssessmentsTab";
 import SkillGapTab from "@/components/student/SkillGapTab";
+import CareerTab from "@/components/student/CareerTab";
 import RoadmapTab from "@/components/student/RoadmapTab";
 import ProgressTab from "@/components/student/ProgressTab";
 import JobsTab from "@/components/student/JobsTab";
@@ -16,6 +17,7 @@ import { api, formatApiError } from "@/lib/api";
 // "profile" is deliberately absent: it is reached from the account dropdown in
 // the header, not from the tab bar.
 const TABS = [
+  ["career", "Career"],
   ["resume", "Resume"],
   ["assessments", "Assessments"],
   ["skillgap", "Skill gap"],
@@ -67,9 +69,7 @@ export default function StudentDashboard() {
   return (
     <DashShell
       onProfile={() => setTab("profile")}
-      scopeLabel={`Your record is visible to ${user.institution_name || "your institution"} · ${profile.department} coordinators ${
-        profile.share_consent ? "— sharing enabled" : "— sharing disabled by you"
-      }`}
+      scopeLabel={`Your record is visible to ${user.institution_name || "your institution"} · ${profile.department} coordinators — every access is audited`}
     >
       <div className="mb-10 rise">
         <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">Student workspace</p>
@@ -114,6 +114,9 @@ export default function StudentDashboard() {
             </Button>
           </div>
           <ProfileTab profile={profile} roles={roles} user={user} onSaved={load} />
+        </TabsContent>
+        <TabsContent value="career">
+          <CareerTab profile={profile} roles={roles} onTargetChanged={load} />
         </TabsContent>
         <TabsContent value="resume">
           <ResumeTab profile={profile} onSaved={load} onAnalyzed={load} />

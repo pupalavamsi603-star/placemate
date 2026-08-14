@@ -1,10 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Loader2, Save } from "lucide-react";
+import { Loader2, Lock, Pencil, Save, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api, formatApiError } from "@/lib/api";
@@ -17,28 +16,58 @@ const Field = ({ label, children, hint }) => (
   </div>
 );
 
+/** Read-only presentation of a value, used whenever the form is not in edit mode. */
+const ReadOnly = ({ value, testId }) => (
+  <p
+    className="flex h-11 items-center border border-transparent bg-muted/40 px-3 text-sm"
+    data-testid={testId}
+  >
+    {value === "" || value === null || value === undefined ? (
+      <span className="text-muted-foreground">Not set</span>
+    ) : (
+      value
+    )}
+  </p>
+);
+
+const toForm = (profile) => ({
+  roll_number: profile.roll_number || "",
+  degree: profile.degree || "",
+  graduation_year: profile.graduation_year || "",
+  cgpa: profile.cgpa ?? "",
+  target_role: profile.target_role || "",
+  headline: profile.headline || "",
+  skills: (profile.skills || []).join(", "),
+  projects_count: profile.projects_count || 0,
+  internships_count: profile.internships_count || 0,
+});
+
 export const ProfileTab = ({ profile, roles, user, onSaved }) => {
-  const [form, setForm] = useState({
-    roll_number: profile.roll_number || "",
-    degree: profile.degree || "",
-    graduation_year: profile.graduation_year || "",
-    cgpa: profile.cgpa ?? "",
-    target_role: profile.target_role || "",
-    headline: profile.headline || "",
-    skills: (profile.skills || []).join(", "),
-    projects_count: profile.projects_count || 0,
-    internships_count: profile.internships_count || 0,
-    share_consent: Boolean(profile.share_consent),
-  });
+  const [editing, setEditing] = useState(false);
+  const [form, setForm] = useState(() => toForm(profile));
   const [saving, setSaving] = useState(false);
 
+  // Keep the form in step with refreshed profile data while not editing, so a
+  // resume upload that prefills skills is reflected here too.
+  useEffect(() => {
+    if (!editing) setForm(toForm(profile));
+  }, [profile, editing]);
+
   const set = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
+
+  // Write-once: the server rejects any change after it is set, so the input is
+  // locked here rather than letting the student type a value that will bounce.
+  const rollLocked = Boolean(profile.roll_number);
+
+  const cancel = () => {
+    setForm(toForm(profile));
+    setEditing(false);
+  };
 
   const save = async () => {
     setSaving(true);
     try {
       const payload = {
-        roll_number: form.roll_number || null,
         degree: form.degree || null,
         graduation_year: form.graduation_year ? Number(form.graduation_year) : null,
         cgpa: form.cgpa === "" ? null : Number(form.cgpa),
@@ -47,11 +76,14 @@ export const ProfileTab = ({ profile, roles, user, onSaved }) => {
         skills: form.skills.split(",").map((s) => s.trim()).filter(Boolean),
         projects_count: Number(form.projects_count) || 0,
         internships_count: Number(form.internships_count) || 0,
-        share_consent: form.share_consent,
       };
+      // Only send the roll number while it is still unset.
+      if (!rollLocked && form.roll_number.trim()) payload.roll_number = form.roll_number.trim();
       Object.keys(payload).forEach((k) => payload[k] === null && delete payload[k]);
+
       await api.put("/student/profile", payload);
       toast.success("Profile saved");
+      setEditing(false);
       onSaved();
     } catch (err) {
       toast.error(formatApiError(err));
@@ -63,70 +95,172 @@ export const ProfileTab = ({ profile, roles, user, onSaved }) => {
   return (
     <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]" data-testid="student-profile-tab">
       <section className="border border-border bg-card p-8">
-        <h3 className="font-display text-xl font-semibold tracking-tight">Placement profile</h3>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Completeness feeds directly into your readiness score.
-        </p>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h3 className="font-display text-xl font-semibold tracking-tight">Placement profile</h3>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Completeness feeds directly into your readiness score.
+            </p>
+          </div>
+
+          {editing ? (
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                onClick={cancel}
+                disabled={saving}
+                className="rounded-full"
+                data-testid="profile-cancel-button"
+              >
+                <X className="mr-2 h-3.5 w-3.5" /> Cancel
+              </Button>
+              <Button
+                onClick={save}
+                disabled={saving}
+                className="rounded-full bg-[#0A0A0A] text-white transition-transform duration-200 hover:-translate-y-0.5 hover:bg-[#0A0A0A]"
+                data-testid="profile-save-button"
+              >
+                {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
+                Save changes
+              </Button>
+            </div>
+          ) : (
+            <Button
+              onClick={() => setEditing(true)}
+              className="rounded-full bg-[#0A0A0A] text-white transition-transform duration-200 hover:-translate-y-0.5 hover:bg-[#0A0A0A]"
+              data-testid="profile-edit-button"
+            >
+              <Pencil className="mr-2 h-3.5 w-3.5" /> Edit profile
+            </Button>
+          )}
+        </div>
+
         <div className="mt-8 grid gap-6 sm:grid-cols-2">
-          <Field label="Roll number">
-            <Input value={form.roll_number} onChange={(e) => set("roll_number", e.target.value)}
-              className="h-11 rounded-sm" data-testid="profile-roll-number" />
+          <Field
+            label="Roll number"
+            hint={rollLocked ? "Set once and cannot be changed. Ask your coordinator to correct it." : undefined}
+          >
+            {rollLocked ? (
+              <div className="relative">
+                <ReadOnly value={profile.roll_number} testId="profile-roll-number" />
+                <Lock className="absolute right-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              </div>
+            ) : editing ? (
+              <Input
+                value={form.roll_number}
+                onChange={(e) => set("roll_number", e.target.value)}
+                placeholder="NIT21CS004"
+                className="h-11 rounded-sm"
+                data-testid="profile-roll-number"
+              />
+            ) : (
+              <ReadOnly value="" testId="profile-roll-number" />
+            )}
           </Field>
+
           <Field label="Degree">
-            <Input value={form.degree} onChange={(e) => set("degree", e.target.value)} placeholder="B.Tech"
-              className="h-11 rounded-sm" data-testid="profile-degree" />
+            {editing ? (
+              <Input value={form.degree} onChange={(e) => set("degree", e.target.value)} placeholder="B.Tech"
+                className="h-11 rounded-sm" data-testid="profile-degree" />
+            ) : (
+              <ReadOnly value={form.degree} testId="profile-degree" />
+            )}
           </Field>
+
           <Field label="Graduation year">
-            <Input type="number" value={form.graduation_year} onChange={(e) => set("graduation_year", e.target.value)}
-              className="h-11 rounded-sm" data-testid="profile-graduation-year" />
+            {editing ? (
+              <Input type="number" value={form.graduation_year}
+                onChange={(e) => set("graduation_year", e.target.value)} className="h-11 rounded-sm"
+                data-testid="profile-graduation-year" />
+            ) : (
+              <ReadOnly value={form.graduation_year} testId="profile-graduation-year" />
+            )}
           </Field>
+
           <Field label="CGPA (0-10)">
-            <Input type="number" step="0.01" value={form.cgpa} onChange={(e) => set("cgpa", e.target.value)}
-              className="h-11 rounded-sm" data-testid="profile-cgpa" />
+            {editing ? (
+              <Input type="number" step="0.01" value={form.cgpa} onChange={(e) => set("cgpa", e.target.value)}
+                className="h-11 rounded-sm" data-testid="profile-cgpa" />
+            ) : (
+              <ReadOnly value={form.cgpa} testId="profile-cgpa" />
+            )}
           </Field>
+
           <Field label="Target role">
-            <Select value={form.target_role} onValueChange={(v) => set("target_role", v)}>
-              <SelectTrigger className="h-11 rounded-sm" data-testid="profile-target-role">
-                <SelectValue placeholder="Select target role" />
-              </SelectTrigger>
-              <SelectContent>
-                {roles.map((r) => (
-                  <SelectItem key={r} value={r} data-testid={`role-option-${r.replace(/[^a-z]/gi, "-").toLowerCase()}`}>
-                    {r}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            {editing ? (
+              <Select value={form.target_role} onValueChange={(v) => set("target_role", v)}>
+                <SelectTrigger className="h-11 rounded-sm" data-testid="profile-target-role">
+                  <SelectValue placeholder="Select target role" />
+                </SelectTrigger>
+                <SelectContent>
+                  {roles.map((r) => (
+                    <SelectItem key={r} value={r} data-testid={`role-option-${r.replace(/[^a-z]/gi, "-").toLowerCase()}`}>
+                      {r}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            ) : (
+              <ReadOnly value={form.target_role} testId="profile-target-role" />
+            )}
           </Field>
+
           <div className="grid grid-cols-2 gap-4">
             <Field label="Projects">
-              <Input type="number" value={form.projects_count} onChange={(e) => set("projects_count", e.target.value)}
-                className="h-11 rounded-sm" data-testid="profile-projects" />
+              {editing ? (
+                <Input type="number" value={form.projects_count}
+                  onChange={(e) => set("projects_count", e.target.value)} className="h-11 rounded-sm"
+                  data-testid="profile-projects" />
+              ) : (
+                <ReadOnly value={form.projects_count} testId="profile-projects" />
+              )}
             </Field>
             <Field label="Internships">
-              <Input type="number" value={form.internships_count}
-                onChange={(e) => set("internships_count", e.target.value)} className="h-11 rounded-sm"
-                data-testid="profile-internships" />
+              {editing ? (
+                <Input type="number" value={form.internships_count}
+                  onChange={(e) => set("internships_count", e.target.value)} className="h-11 rounded-sm"
+                  data-testid="profile-internships" />
+              ) : (
+                <ReadOnly value={form.internships_count} testId="profile-internships" />
+              )}
             </Field>
           </div>
         </div>
+
         <div className="mt-6 space-y-6">
           <Field label="Headline">
-            <Input value={form.headline} onChange={(e) => set("headline", e.target.value)}
-              placeholder="Final-year CS student targeting backend roles" className="h-11 rounded-sm"
-              data-testid="profile-headline" />
+            {editing ? (
+              <Input value={form.headline} onChange={(e) => set("headline", e.target.value)}
+                placeholder="Final-year CS student targeting backend roles" className="h-11 rounded-sm"
+                data-testid="profile-headline" />
+            ) : (
+              <ReadOnly value={form.headline} testId="profile-headline" />
+            )}
           </Field>
-          <Field label="Skills (comma separated)" hint="Declared skills add context for the AI recommendations.">
-            <Textarea value={form.skills} onChange={(e) => set("skills", e.target.value)} rows={3}
-              className="rounded-sm" data-testid="profile-skills" />
+
+          <Field
+            label="Skills (comma separated)"
+            hint={editing ? "Declared skills add context for the AI recommendations." : undefined}
+          >
+            {editing ? (
+              <Textarea value={form.skills} onChange={(e) => set("skills", e.target.value)} rows={3}
+                className="rounded-sm" data-testid="profile-skills" />
+            ) : (
+              <div className="flex flex-wrap gap-2" data-testid="profile-skills">
+                {form.skills
+                  .split(",")
+                  .map((s) => s.trim())
+                  .filter(Boolean)
+                  .map((skill) => (
+                    <span key={skill} className="border border-border px-2 py-1 font-mono text-[10px] uppercase tracking-widest">
+                      {skill}
+                    </span>
+                  ))}
+                {!form.skills.trim() ? <span className="text-sm text-muted-foreground">Not set</span> : null}
+              </div>
+            )}
           </Field>
         </div>
-        <Button onClick={save} disabled={saving}
-          className="mt-8 rounded-full bg-[#0A0A0A] text-white transition-transform duration-200 hover:-translate-y-0.5 hover:bg-[#0A0A0A]"
-          data-testid="profile-save-button">
-          {saving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Save className="mr-2 h-4 w-4" />}
-          Save profile
-        </Button>
       </section>
 
       <aside className="space-y-6">
@@ -142,20 +276,14 @@ export const ProfileTab = ({ profile, roles, user, onSaved }) => {
         </div>
 
         <div className="border border-border bg-[#0A0A0A] p-8 text-white">
-          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-volt">Privacy consent</p>
-          <div className="mt-5 flex items-start justify-between gap-6">
-            <div>
-              <p className="text-sm font-medium">Share resume &amp; scores with my coordinator</p>
-              <p className="mt-2 text-xs leading-relaxed text-white/60">
-                While this is off, coordinators see your name and readiness label only — no resume, email, CGPA or score.
-                Every view they make is recorded in the audit log.
-              </p>
-            </div>
-            <Switch checked={form.share_consent} onCheckedChange={(v) => set("share_consent", Boolean(v))}
-              data-testid="profile-share-consent" />
-          </div>
-          <p className="mt-5 font-mono text-[10px] uppercase tracking-widest text-white/40">
-            Remember to save after changing consent
+          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-volt">Who can see this</p>
+          <p className="mt-4 text-sm leading-relaxed text-white/70">
+            Your verified placement coordinator can review your resume, scores and readiness as part of managing
+            placements for {profile.department}.
+          </p>
+          <p className="mt-4 text-xs leading-relaxed text-white/50">
+            Coordinators outside your institution or department can never see your record, and every resume view
+            and score access is written to the audit log with a timestamp.
           </p>
         </div>
       </aside>

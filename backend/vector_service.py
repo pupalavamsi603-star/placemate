@@ -149,4 +149,46 @@ def recommend_roles(
         )
 
     ranked.sort(key=lambda r: r["fit_score"], reverse=True)
+
+    # Confidence. The deterministic half is driven by ASSESSED levels, so a
+    # profile whose declared/resume skills sit outside the catalogue can still be
+    # handed a confident-looking technical match. Flag that rather than presenting
+    # a weak match as a firm recommendation.
+    # Declared skills are raw resume terms ("React", "Docker"); the catalogue uses
+    # canonical names ("Web Development"). Map through the parser's vocabulary
+    # first, otherwise the overlap is spuriously zero for everyone.
+    from resume_parser import SKILL_VOCABULARY
+
+    catalogue_skills = {s.lower() for req in ROLE_REQUIREMENTS.values() for s in req}
+    raw_declared = [str(s).strip() for s in (skills or []) if str(s).strip()]
+    declared = set()
+    for raw in raw_declared:
+        term = raw.lower()
+        if term in catalogue_skills:
+            declared.add(term)
+            continue
+        for canonical, terms in SKILL_VOCABULARY.items():
+            if term in terms and canonical.lower() in catalogue_skills:
+                declared.add(canonical.lower())
+                break
+    overlap = len(declared)
+    best_match = ranked[0]["skill_match"] if ranked else 0
+    spread = (ranked[0]["fit_score"] - ranked[-1]["fit_score"]) if len(ranked) > 1 else 0
+
+    reasons = []
+    if best_match < 50:
+        reasons.append("your assessed skill levels are below every role's requirements")
+    # Compare the RAW declared count against the MAPPED overlap: using the mapped
+    # set for both meant "nothing mapped" short-circuited to "no warning".
+    if raw_declared and overlap == 0:
+        reasons.append("none of your declared skills map to the skills this catalogue tracks")
+    if spread < 8:
+        reasons.append("all roles score within a few points, so the ranking is not meaningful")
+
+    for row in ranked:
+        row["low_confidence"] = bool(reasons)
+        row["confidence_note"] = (
+            "Treat this as indicative only — " + "; ".join(reasons) + "." if reasons else ""
+        )
+
     return ranked[:top_k] if top_k else ranked

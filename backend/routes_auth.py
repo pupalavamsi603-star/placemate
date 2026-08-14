@@ -80,6 +80,9 @@ async def create_account(session: AsyncSession, payload, role: str) -> dict:
         institution_id=institution.id,
         department=payload.department.strip(),
         consent_accepted=True,
+        # Students must be approved by a coordinator of their own institution +
+        # department. Coordinators are already gated by verified email domain.
+        approval_status="pending" if role == "student" else "approved",
     )
     session.add(user)
     await session.flush()
@@ -92,9 +95,14 @@ async def create_account(session: AsyncSession, payload, role: str) -> dict:
     token = await issue_email_token(session, user.id, "verify", ttl_minutes=60 * 24)
     send_verification(email, user.name, token)
     result = {
-        "message": "Account created. Verify your email to activate your account.",
+        "message": (
+            "Account created. Verify your email, then your placement coordinator must approve access."
+            if role == "student"
+            else "Account created. Verify your email to activate your account."
+        ),
         "email": email,
         "requires_verification": True,
+        "requires_coordinator_approval": role == "student",
     }
     if is_mock():
         result["verification_token"] = token
@@ -143,6 +151,18 @@ async def login(
         raise HTTPException(status_code=403, detail="This account has been disabled by an administrator")
     if user.role != "admin" and not user.is_verified:
         raise HTTPException(status_code=403, detail="Email not verified. Check your inbox for the verification link.")
+    if user.role == "student" and user.approval_status != "approved":
+        if user.approval_status == "rejected":
+            reason = f" Reason: {user.rejection_reason}" if user.rejection_reason else ""
+            raise HTTPException(
+                status_code=403,
+                detail=f"Your registration was rejected by your placement coordinator.{reason}",
+            )
+        raise HTTPException(
+            status_code=403,
+            detail="Your account is waiting for approval from your placement coordinator. "
+                   "You will be able to sign in once they approve it.",
+        )
 
     await clear_failures(identifier)
     token = create_access_token(user.id, user.email, user.role)

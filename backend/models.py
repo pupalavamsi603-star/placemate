@@ -204,6 +204,11 @@ class AnalyzeRequest(BaseModel):
     target_role: Optional[str] = None
 
 
+class ApprovalUpdate(BaseModel):
+    status: str  # pending | approved | rejected
+    reason: Optional[str] = None
+
+
 class ProgressUpdate(BaseModel):
     status: str  # pending | in_progress | completed
 

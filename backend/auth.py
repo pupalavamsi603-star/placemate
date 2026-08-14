@@ -74,6 +74,7 @@ def decode_token(token: str) -> dict:
 PUBLIC_USER_FIELDS = (
     "id", "email", "name", "role", "phone", "institution_id",
     "department", "is_verified", "is_disabled", "consent_accepted", "created_at",
+    "approval_status",
 )
 
 
@@ -102,6 +103,17 @@ async def get_current_user(
         raise HTTPException(status_code=403, detail="This account has been disabled by an administrator")
     if user.role != "admin" and not user.is_verified:
         raise HTTPException(status_code=403, detail="Please verify your email address to continue")
+    # Re-checked per request, so revoking approval ends a live session immediately,
+    # exactly like disabling an account does.
+    if user.role == "student" and user.approval_status != "approved":
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Your registration was rejected by your placement coordinator"
+                if user.approval_status == "rejected"
+                else "Your account is pending approval from your placement coordinator"
+            ),
+        )
     return user
 
 

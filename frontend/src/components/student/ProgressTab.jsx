@@ -9,7 +9,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { CheckCircle2, Circle, CircleDot, Loader2, TrendingUp } from "lucide-react";
+import { Award, CheckCircle2, Circle, CircleDot, Flame, Loader2, Lock, TrendingUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import ReadinessBadge from "@/components/ReadinessBadge";
 import { api, formatApiError } from "@/lib/api";
@@ -21,14 +21,20 @@ const NEXT_STATUS = { pending: "in_progress", in_progress: "completed", complete
 
 export const ProgressTab = ({ report, readiness }) => {
   const [progress, setProgress] = useState(null);
+  const [game, setGame] = useState(null);
   const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
 
   const load = useCallback(async () => {
     try {
-      const [p, r] = await Promise.all([api.get("/student/progress"), api.get("/student/reports")]);
+      const [p, r, g] = await Promise.all([
+        api.get("/student/progress"),
+        api.get("/student/reports"),
+        api.get("/student/gamification"),
+      ]);
       setProgress(p.data);
+      setGame(g.data);
       // /reports is newest-first; the chart reads oldest-first.
       setHistory(
         [...r.data].reverse().map((item, index) => ({
@@ -75,8 +81,93 @@ export const ProgressTab = ({ report, readiness }) => {
   const delta = first !== undefined && latest !== undefined ? latest - first : 0;
   const items = progress?.items || [];
 
+  const score = latest ?? report?.overall_score ?? 0;
+  const RING = 2 * Math.PI * 52; // r=52
+
   return (
     <div className="space-y-6" data-testid="student-progress-tab">
+      {game ? (
+        <section
+          className="grid gap-px overflow-hidden border border-border bg-border lg:grid-cols-[auto_1fr]"
+          data-testid="gamification-panel"
+        >
+          <div className="flex items-center gap-8 bg-[#0A0A0A] p-8 text-white">
+            {/* Animated score ring — stroke-dashoffset transitions on mount/update. */}
+            <div className="relative h-32 w-32 shrink-0">
+              <svg viewBox="0 0 120 120" className="h-32 w-32 -rotate-90">
+                <circle cx="60" cy="60" r="52" fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="8" />
+                <circle
+                  cx="60" cy="60" r="52" fill="none" stroke="#C0FF00" strokeWidth="8" strokeLinecap="butt"
+                  strokeDasharray={RING}
+                  strokeDashoffset={RING - (RING * Math.min(Math.max(score, 0), 100)) / 100}
+                  style={{ transition: "stroke-dashoffset 900ms cubic-bezier(0.16,1,0.3,1)" }}
+                />
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center">
+                <span className="font-mono text-3xl font-bold leading-none" data-testid="score-ring-value">{score}</span>
+                <span className="mt-1 font-mono text-[9px] uppercase tracking-widest text-white/40">/ 100</span>
+              </div>
+            </div>
+
+            <div className="min-w-0">
+              <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-volt">Level</p>
+              <p className="mt-2 font-display text-2xl font-semibold tracking-tight" data-testid="game-level">
+                {game.level}
+              </p>
+              <p className="mt-3 font-mono text-xs text-white/50">
+                {game.xp.toLocaleString()} XP
+                {game.next_level ? ` · ${game.next_level_xp.toLocaleString()} for ${game.next_level}` : " · max level"}
+              </p>
+              <div className="mt-3 h-1.5 w-44 bg-white/10">
+                <div
+                  className="h-full bg-volt transition-[width] duration-700"
+                  style={{ width: `${game.level_progress}%` }}
+                />
+              </div>
+              <p className="mt-4 flex items-center gap-2 font-mono text-[10px] uppercase tracking-widest text-white/60"
+                data-testid="game-streak">
+                <Flame className={`h-3.5 w-3.5 ${game.streak_days > 0 ? "text-volt" : "text-white/30"}`} />
+                {game.streak_days > 0 ? `${game.streak_days}-day streak` : "No active streak"}
+                <span className="text-white/30">· {game.active_days} active days</span>
+              </p>
+            </div>
+          </div>
+
+          <div className="bg-card p-8">
+            <div className="flex items-baseline justify-between gap-4">
+              <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">Achievements</p>
+              <p className="font-mono text-xs font-bold" data-testid="badges-earned">
+                {game.badges_earned}/{game.badges.length}
+              </p>
+            </div>
+            <div className="mt-5 grid gap-2 sm:grid-cols-2 lg:grid-cols-3" data-testid="badge-gallery">
+              {game.badges.map((badge) => (
+                <div
+                  key={badge.id}
+                  title={badge.description}
+                  className={`flex items-start gap-2.5 border p-3 transition-colors duration-200 ${
+                    badge.earned ? "border-volt bg-volt/10" : "border-dashed border-border opacity-55"
+                  }`}
+                  data-testid={`badge-${badge.id}`}
+                >
+                  {badge.earned ? (
+                    <Award className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.75} />
+                  ) : (
+                    <Lock className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" strokeWidth={1.75} />
+                  )}
+                  <span className="min-w-0">
+                    <span className="block text-xs font-medium leading-tight">{badge.name}</span>
+                    <span className="mt-0.5 block text-[10px] leading-tight text-muted-foreground">
+                      {badge.description}
+                    </span>
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      ) : null}
+
       <section className="grid gap-px overflow-hidden border border-border bg-border sm:grid-cols-2 lg:grid-cols-4">
         <div className="bg-[#0A0A0A] p-8 text-white">
           <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-volt">Readiness score</p>

@@ -18,11 +18,12 @@ from db_models import (
     StudentProfile,
     User,
 )
-from models import JobInput, ReadinessUpdate, RecommendRequest, now_iso
+from models import ApprovalUpdate, JobInput, ReadinessUpdate, RecommendRequest, now_iso
 
 router = APIRouter(prefix="/api/coordinator", tags=["coordinator"])
 coordinator_only = require_role("coordinator")
 VALID_READINESS = {"READY", "ALMOST_READY", "DEVELOPING", "NOT_READY"}
+VALID_APPROVAL = {"pending", "approved", "rejected"}
 
 PROFILE_FIELDS = (
     "id", "user_id", "institution_id", "department", "roll_number", "degree", "graduation_year",
@@ -59,8 +60,9 @@ async def scoped_profile(session: AsyncSession, user: User, student_id: str) -> 
     ).scalar_one_or_none()
     if not profile:
         raise HTTPException(status_code=403, detail="Student is outside your institution/department scope")
-    if not profile.share_consent:
-        raise HTTPException(status_code=403, detail="Student has not consented to share their resume and scores")
+    # Consent no longer gates access: a verified coordinator may review any
+    # student in their own institution + department. Institution/department
+    # scoping and audit logging remain the controls.
     return profile
 
 
@@ -75,15 +77,43 @@ async def latest_report(session: AsyncSession, user_id: str) -> Optional[SkillGa
     ).scalar_one_or_none()
 
 
+async def latest_reports_for(session: AsyncSession, user_ids: list) -> dict:
+    """Latest report per user in ONE query instead of one query per student.
+
+    Every round trip to the pooler costs ~250ms, so the per-student query this
+    replaces was the single biggest cost in the coordinator views.
+    """
+    if not user_ids:
+        return {}
+    rows = (
+        await session.execute(
+            select(SkillGapReport)
+            .where(SkillGapReport.user_id.in_(user_ids))
+            .order_by(SkillGapReport.created_at.desc())
+        )
+    ).scalars().all()
+    latest: dict = {}
+    for row in rows:                      # already newest-first; keep the first seen
+        latest.setdefault(row.user_id, row)
+    return latest
+
+
+async def users_by_id(session: AsyncSession, user_ids: list) -> dict:
+    if not user_ids:
+        return {}
+    rows = (await session.execute(select(User).where(User.id.in_(user_ids)))).scalars().all()
+    return {u.id: u for u in rows}
+
+
 @router.get("/scope")
 async def read_scope(user: User = Depends(coordinator_only), session: AsyncSession = Depends(get_session)):
     institution = await session.get(Institution, user.institution_id)
     total = int(await session.scalar(
         select(func.count()).select_from(StudentProfile).where(*scope_where(user))
     ) or 0)
-    consented = int(await session.scalar(
+    with_resume = int(await session.scalar(
         select(func.count()).select_from(StudentProfile).where(
-            *scope_where(user), StudentProfile.share_consent.is_(True)
+            *scope_where(user), StudentProfile.resume_file_id.is_not(None)
         )
     ) or 0)
     return {
@@ -91,7 +121,7 @@ async def read_scope(user: User = Depends(coordinator_only), session: AsyncSessi
         "institution_name": institution.name if institution else None,
         "department": user.department,
         "students_total": total,
-        "students_consented": consented,
+        "students_with_resume": with_resume,
     }
 
 
@@ -103,8 +133,9 @@ async def overview(user: User = Depends(coordinator_only), session: AsyncSession
     buckets = {"READY": 0, "ALMOST_READY": 0, "DEVELOPING": 0, "NOT_READY": 0, "NOT_STARTED": 0}
     scores = []
     resumes = 0
+    reports = await latest_reports_for(session, [p.user_id for p in profiles])
     for profile in profiles:
-        report = await latest_report(session, profile.user_id)
+        report = reports.get(profile.user_id)
         label = profile.readiness_override or (report.readiness if report else "NOT_STARTED")
         buckets[label] = buckets.get(label, 0) + 1
         if report:
@@ -128,6 +159,87 @@ async def overview(user: User = Depends(coordinator_only), session: AsyncSession
         "readiness_breakdown": buckets,
         "open_jobs": jobs_open,
         "applications": applications,
+    }
+
+
+@router.get("/pending-students")
+async def pending_students(
+    status: str = Query("pending", description="pending | rejected | approved | ALL"),
+    user: User = Depends(coordinator_only),
+    session: AsyncSession = Depends(get_session),
+):
+    """Student registrations awaiting this coordinator's decision.
+
+    Scoped to the coordinator's own institution AND department — the same rule
+    that governs every other coordinator view.
+    """
+    stmt = select(User).where(
+        User.role == "student",
+        User.institution_id == user.institution_id,
+        User.department == user.department,
+    )
+    if status and status != "ALL":
+        stmt = stmt.where(User.approval_status == status)
+    rows = (await session.execute(stmt.order_by(User.created_at.desc()))).scalars().all()
+
+    approvers = await users_by_id(session, [r.approved_by for r in rows if r.approved_by])
+    return [
+        {
+            "id": row.id,
+            "name": row.name,
+            "email": row.email,
+            "phone": row.phone,
+            "department": row.department,
+            "is_verified": row.is_verified,
+            "approval_status": row.approval_status,
+            "rejection_reason": row.rejection_reason,
+            "approved_at": row.approved_at,
+            "approved_by_name": approvers[row.approved_by].name if row.approved_by in approvers else None,
+            "created_at": row.created_at,
+        }
+        for row in rows
+    ]
+
+
+@router.put("/students/{student_id}/approval")
+async def set_student_approval(
+    student_id: str,
+    payload: ApprovalUpdate,
+    user: User = Depends(coordinator_only),
+    session: AsyncSession = Depends(get_session),
+):
+    if payload.status not in VALID_APPROVAL:
+        raise HTTPException(status_code=400, detail=f"Status must be one of {', '.join(sorted(VALID_APPROVAL))}")
+
+    target = (
+        await session.execute(
+            select(User).where(
+                User.id == student_id,
+                User.role == "student",
+                User.institution_id == user.institution_id,
+                User.department == user.department,
+            )
+        )
+    ).scalar_one_or_none()
+    if not target:
+        raise HTTPException(status_code=403, detail="Student is outside your institution/department scope")
+
+    previous = target.approval_status
+    target.approval_status = payload.status
+    target.approved_by = user.id
+    target.approved_at = now_iso()
+    target.rejection_reason = payload.reason if payload.status == "rejected" else None
+    await session.flush()
+
+    await log_action(
+        session, user, f"student_{payload.status}", "user", student_id,
+        {"email": target.email, "from": previous, "to": payload.status, "reason": payload.reason},
+    )
+    return {
+        "id": student_id,
+        "approval_status": target.approval_status,
+        "approved_at": target.approved_at,
+        "rejection_reason": target.rejection_reason,
     }
 
 
@@ -242,22 +354,27 @@ async def students(
     profiles = (
         await session.execute(select(StudentProfile).where(*scope_where(user)))
     ).scalars().all()
+    # Batch the two lookups that were previously per-student: 1 + 2N queries -> 3.
+    ids = [p.user_id for p in profiles]
+    accounts = await users_by_id(session, ids)
+    reports = await latest_reports_for(session, ids)
+
     items = []
     for profile in profiles:
-        account = await session.get(User, profile.user_id)
+        account = accounts.get(profile.user_id)
         if not account:
             continue
-        report = await latest_report(session, profile.user_id)
+        report = reports.get(profile.user_id)
         label = profile.readiness_override or (report.readiness if report else "NOT_STARTED")
         row = {
             "student_id": profile.user_id,
             "name": account.name,
-            "email": account.email if profile.share_consent else None,
+            "email": account.email,
             "department": profile.department,
-            "roll_number": profile.roll_number if profile.share_consent else None,
+            "roll_number": profile.roll_number,
             "target_role": profile.target_role,
-            "cgpa": profile.cgpa if profile.share_consent else None,
-            "score": report.overall_score if (report and profile.share_consent) else None,
+            "cgpa": profile.cgpa,
+            "score": report.overall_score if report else None,
             "readiness": label,
             "has_resume": bool(profile.resume_file_id),
             "share_consent": profile.share_consent,
@@ -401,12 +518,21 @@ async def list_jobs(user: User = Depends(coordinator_only), session: AsyncSessio
             select(Job).where(Job.institution_id == user.institution_id).order_by(Job.created_at.desc())
         )
     ).scalars().all()
+    # One grouped count instead of a COUNT per job.
+    counts = dict(
+        (
+            await session.execute(
+                select(Application.job_id, func.count())
+                .where(Application.job_id.in_([j.id for j in rows]))
+                .group_by(Application.job_id)
+            )
+        ).all()
+    ) if rows else {}
+
     items = []
     for job in rows:
         data = as_dict(job, JOB_FIELDS)
-        data["applications"] = int(await session.scalar(
-            select(func.count()).select_from(Application).where(Application.job_id == job.id)
-        ) or 0)
+        data["applications"] = int(counts.get(job.id, 0))
         items.append(data)
     return items
 
@@ -468,10 +594,13 @@ async def job_applications(
             )
         )
     ).scalars().all()
+    ids = [a.student_id for a in rows]
+    accounts = await users_by_id(session, ids)
+    reports = await latest_reports_for(session, ids)
     items = []
     for app_row in rows:
-        account = await session.get(User, app_row.student_id)
-        report = await latest_report(session, app_row.student_id)
+        account = accounts.get(app_row.student_id)
+        report = reports.get(app_row.student_id)
         items.append(
             {
                 "application_id": app_row.id,

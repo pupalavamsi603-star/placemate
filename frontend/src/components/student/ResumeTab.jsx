@@ -245,7 +245,7 @@ export const ResumeTab = ({ profile, onSaved, onAnalyzed }) => {
         <ul className="mt-5 space-y-4 text-sm text-muted-foreground">
           <li className="border-l-2 border-volt pl-4">Downloads use a signed link that expires in 5 minutes.</li>
           <li className="border-l-2 border-volt pl-4">
-            Coordinators can only request a link if you enabled sharing and they own your department.
+            Only the verified coordinator who owns your institution and department can request a link.
           </li>
           <li className="border-l-2 border-volt pl-4">
             Every coordinator resume view is written to the audit log with a timestamp.
