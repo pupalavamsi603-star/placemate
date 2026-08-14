@@ -5,6 +5,7 @@ import Lenis from "lenis";
 import "lenis/dist/lenis.css";
 
 import SpecularButton from "@/components/ui/SpecularButton";
+import SkillEngineDiagram from "@/components/SkillEngineDiagram";
 
 // Monochrome specular rim, Swiss/high-contrast per design_guidelines.colors:
 // obsidian black + stark white. Volt is deliberately NOT used here — it is
@@ -154,14 +155,12 @@ export default function Landing() {
       </header>
 
       <section className="relative overflow-hidden border-b border-border">
-        <div className="mx-auto max-w-[1400px] px-6 py-20 lg:py-28">
-          {/* Centred hero stack: eyebrow, headline, then the summary — each block
-              constrained by its own max-width and centred with mx-auto. */}
-          <div className="rise text-center">
+        <div className="mx-auto grid max-w-[1400px] items-center gap-12 px-6 py-20 lg:grid-cols-[0.85fr_1.15fr] lg:py-28">
+          <div className="rise">
             <p className="mb-6 font-mono text-xs uppercase tracking-[0.22em] text-muted-foreground">
               Skill-gap intelligence for campus placement
             </p>
-            <h1 className="mx-auto max-w-3xl font-display text-4xl font-semibold leading-[0.95] tracking-tighter sm:text-5xl lg:text-6xl">
+            <h1 className="max-w-3xl font-display text-4xl font-semibold leading-[0.95] tracking-tighter sm:text-5xl lg:text-6xl">
               Know the gap.
               <br />
               <span className="relative inline-block">
@@ -171,11 +170,13 @@ export default function Landing() {
               <br />
               Get placed.
             </h1>
-            <p className="mx-auto mt-8 max-w-xl text-base leading-relaxed text-muted-foreground">
+            <p className="mt-8 max-w-xl text-base leading-relaxed text-muted-foreground">
               Students measure readiness against real role requirements. Coordinators see only their own department,
               with every resume view and score access recorded.
             </p>
           </div>
+
+          <SkillEngineDiagram />
         </div>
       </section>
 

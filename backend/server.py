@@ -45,6 +45,60 @@ async def health():
     return {"status": "ok", "service": "placemate"}
 
 
+@app.get("/api/public/stats")
+async def public_stats(session: AsyncSession = Depends(get_session)):
+    """Live platform aggregates for the landing page.
+
+    Unauthenticated, so it returns ONLY averages across analysed students — no
+    names, no per-student rows, nothing that identifies anyone. Numbers are
+    computed from real reports, using the same severity thresholds the dashboard
+    uses (gap_level 0 = met, <50 = gap to close, >=50 = missing).
+    """
+    from sqlalchemy import func, select
+
+    from assessments import ASSESSMENTS, ROLE_REQUIREMENTS, SKILLS
+    from db_models import SkillGap, SkillGapReport
+
+    reports = (
+        await session.execute(
+            select(SkillGapReport).order_by(SkillGapReport.created_at.desc())
+        )
+    ).scalars().all()
+    latest: dict = {}
+    for row in reports:
+        latest.setdefault(row.user_id, row)
+
+    gaps = (await session.execute(select(SkillGap))).scalars().all()
+    per_student: dict = {}
+    for row in gaps:
+        bucket = per_student.setdefault(row.student_id, {"strong": 0, "gap": 0, "missing": 0})
+        if row.gap_level <= 0:
+            bucket["strong"] += 1
+        elif row.gap_level < 50:
+            bucket["gap"] += 1
+        else:
+            bucket["missing"] += 1
+
+    analysed = len(per_student) or 1
+    strong = round(sum(b["strong"] for b in per_student.values()) / analysed)
+    gap = round(sum(b["gap"] for b in per_student.values()) / analysed)
+    missing = round(sum(b["missing"] for b in per_student.values()) / analysed)
+    readiness = (
+        round(sum(r.overall_score for r in latest.values()) / len(latest)) if latest else 0
+    )
+
+    return {
+        "students_analysed": len(per_student),
+        "readiness_score": readiness,
+        "strong_skills": strong,
+        "skill_gaps": gap,
+        "missing_skills": missing,
+        "tracked_skills": len(SKILLS),
+        "roles": len(ROLE_REQUIREMENTS),
+        "assessment_sets": len(ASSESSMENTS),
+    }
+
+
 @app.get("/api/files/download")
 async def download_file(token: str = Query(...), session: AsyncSession = Depends(get_session)):
     """Time-limited, single-purpose signed URL issued only to authorized viewers."""
