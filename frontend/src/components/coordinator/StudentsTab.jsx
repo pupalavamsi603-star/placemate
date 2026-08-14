@@ -96,9 +96,9 @@ export const StudentsTab = ({ jobs, onChanged }) => {
               <TableCell className="text-right font-mono text-sm font-bold">{row.score ?? <Hidden />}</TableCell>
               <TableCell className="text-right">
                 <Button variant="outline" size="sm" className="rounded-full"
-                  onClick={() => setSelected(row.student_id)} disabled={!row.share_consent}
+                  onClick={() => setSelected(row.student_id)}
                   data-testid={`review-student-${row.student_id}`}>
-                  {row.share_consent ? "Open" : "Consent off"}
+                  Open
                 </Button>
               </TableCell>
             </TableRow>

@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from auth import log_action, require_role
 from database import get_session
 from db_models import AuditLog, Institution, User
-from models import DisableRequest, InstitutionInput
+from models import ApprovalUpdate, DisableRequest, InstitutionInput, now_iso
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
 admin_only = require_role("admin")
@@ -135,6 +135,7 @@ async def list_users(
                 "institution_name": institutions.get(account.institution_id),
                 "is_verified": account.is_verified,
                 "is_disabled": account.is_disabled,
+                "approval_status": account.approval_status,
                 "created_at": account.created_at,
             }
         )
@@ -179,6 +180,37 @@ async def force_verify(
     await session.flush()
     await log_action(session, user, "manual_verify", "user", user_id, {"email": target.email})
     return {"id": user_id, "is_verified": True}
+
+
+@router.put("/users/{user_id}/approval")
+async def set_approval(
+    user_id: str,
+    payload: ApprovalUpdate,
+    user: User = Depends(admin_only),
+    session: AsyncSession = Depends(get_session),
+):
+    """Admin override for coordinator approval.
+
+    Needed so a student whose department has no verified coordinator yet is not
+    stranded in "pending" forever.
+    """
+    if payload.status not in {"pending", "approved", "rejected"}:
+        raise HTTPException(status_code=400, detail="Invalid approval status")
+    target = await session.get(User, user_id)
+    if not target or target.role != "student":
+        raise HTTPException(status_code=404, detail="Student not found")
+
+    previous = target.approval_status
+    target.approval_status = payload.status
+    target.approved_by = user.id
+    target.approved_at = now_iso()
+    target.rejection_reason = payload.reason if payload.status == "rejected" else None
+    await session.flush()
+    await log_action(
+        session, user, f"student_{payload.status}", "user", user_id,
+        {"email": target.email, "from": previous, "to": payload.status, "by": "admin"},
+    )
+    return {"id": user_id, "approval_status": target.approval_status}
 
 
 @router.get("/audit-logs")

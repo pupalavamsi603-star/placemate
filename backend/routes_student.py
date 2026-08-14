@@ -1,7 +1,8 @@
 import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -168,7 +169,11 @@ async def sync_skill_gaps(session: AsyncSession, user_id: str, gaps: list, recom
 
 
 @router.get("/meta")
-async def meta(user: User = Depends(student_only), session: AsyncSession = Depends(get_session)):
+async def meta(
+    recommend: bool = Query(False, description="Rank roles by fit (runs a vector query)"),
+    user: User = Depends(student_only),
+    session: AsyncSession = Depends(get_session),
+):
     """Role catalogue, ordered best-fit first once the student has assessment data.
 
     Ordering here is what surfaces suitable-role recommendations through the
@@ -177,7 +182,9 @@ async def meta(user: User = Depends(student_only), session: AsyncSession = Depen
     roles = list(ROLE_REQUIREMENTS.keys())
     recommended = []
     levels = await skill_levels_for(session, user.id)
-    if levels:
+    # Role ranking runs a ChromaDB embedding query, which is wasted work on the
+    # dashboard's boot call. The Career tab asks for it explicitly via ?recommend=1.
+    if levels and recommend:
         profile = (
             await session.execute(select(StudentProfile).where(StudentProfile.user_id == user.id))
         ).scalar_one_or_none()
@@ -189,6 +196,9 @@ async def meta(user: User = Depends(student_only), session: AsyncSession = Depen
         "roles": roles,
         "role_requirements": ROLE_REQUIREMENTS,
         "recommended_roles": recommended,
+        # Assessed levels, so the client can chart "you vs required" without a
+        # second round trip.
+        "skill_levels": levels,
     }
 
 
@@ -226,6 +236,32 @@ async def update_profile(
     if "target_role" in updates and updates["target_role"] not in ROLE_REQUIREMENTS:
         raise HTTPException(status_code=400, detail="Unsupported target role")
     profile = await get_profile(session, user.id)
+
+    # Roll number is write-once and unique within an institution: it is the
+    # identifier coordinators match students against, so it must not be editable
+    # or duplicated after the fact.
+    if "roll_number" in updates:
+        incoming = (updates["roll_number"] or "").strip()
+        if profile.roll_number and incoming != profile.roll_number:
+            raise HTTPException(
+                status_code=400,
+                detail="Roll number cannot be changed once set. Contact your placement coordinator to correct it.",
+            )
+        if incoming and incoming != profile.roll_number:
+            clash = (
+                await session.execute(
+                    select(StudentProfile).where(
+                        StudentProfile.institution_id == profile.institution_id,
+                        StudentProfile.roll_number == incoming,
+                        StudentProfile.user_id != user.id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if clash:
+                raise HTTPException(
+                    status_code=400, detail=f"Roll number {incoming} is already registered at your institution"
+                )
+        updates["roll_number"] = incoming or None
     for key, value in updates.items():
         setattr(profile, key, value)
     profile.updated_at = now_iso()
@@ -402,6 +438,117 @@ async def analyze(
 ):
     report = await build_report(session, user, payload.target_role)
     return as_dict(report, REPORT_FIELDS)
+
+
+@router.get("/gamification")
+async def gamification(user: User = Depends(student_only), session: AsyncSession = Depends(get_session)):
+    """XP, level, streak and badges — all derived from real recorded activity.
+
+    Nothing here is stored or simulated: every number is computed from the
+    student's actual assessment attempts, reports, roadmaps and task progress, so
+    it cannot drift out of sync with what they really did.
+    """
+    profile = await get_profile(session, user.id)
+
+    attempts = (
+        await session.execute(select(AssessmentAttempt).where(AssessmentAttempt.user_id == user.id))
+    ).scalars().all()
+    reports = (
+        await session.execute(
+            select(SkillGapReport).where(SkillGapReport.user_id == user.id).order_by(SkillGapReport.created_at)
+        )
+    ).scalars().all()
+    logs = (
+        await session.execute(select(ProgressLog).where(ProgressLog.student_id == user.id))
+    ).scalars().all()
+    roadmaps = (
+        await session.execute(select(Roadmap).where(Roadmap.user_id == user.id))
+    ).scalars().all()
+
+    completed_tasks = [log for log in logs if log.status == "completed"]
+    best = max((r.overall_score for r in reports), default=0)
+    distinct_assessments = {a.assessment_id for a in attempts}
+
+    xp = (
+        len(attempts) * 100
+        + len(reports) * 50
+        + len(completed_tasks) * 75
+        + len(roadmaps) * 100
+        + (150 if profile.resume_file_id else 0)
+    )
+
+    LEVELS = [
+        ("Novice", 0), ("Learner", 500), ("Skilled", 1500), ("Pro", 3000), ("Placement Ready", 5000),
+    ]
+    level, level_floor = LEVELS[0]
+    next_level, next_xp = None, None
+    for index, (name, floor) in enumerate(LEVELS):
+        if xp >= floor:
+            level, level_floor = name, floor
+            nxt = LEVELS[index + 1] if index + 1 < len(LEVELS) else None
+            next_level, next_xp = (nxt[0], nxt[1]) if nxt else (None, None)
+
+    # Activity streak: distinct UTC days with any recorded action, counted back
+    # from today. A gap of more than one day ends the streak.
+    stamps = (
+        [a.submitted_at for a in attempts]
+        + [r.created_at for r in reports]
+        + [m.created_at for m in roadmaps]
+        + [log.updated_at for log in logs]
+    )
+    days = set()
+    for stamp in stamps:
+        try:
+            days.add(datetime.fromisoformat(stamp).date())
+        except (TypeError, ValueError):
+            continue
+    today = datetime.now(timezone.utc).date()
+    streak = 0
+    if days:
+        cursor = today if today in days else today - timedelta(days=1)
+        while cursor in days:
+            streak += 1
+            cursor -= timedelta(days=1)
+
+    # Every badge maps to a fact that is verifiable in the database.
+    badge_defs = [
+        ("first_resume", "First Resume", "Uploaded a resume", bool(profile.resume_file_id)),
+        ("first_analysis", "First Analysis", "Ran a skill-gap analysis", len(reports) >= 1),
+        ("assessor", "Assessor", "Completed 3 assessments", len(attempts) >= 3),
+        ("full_sweep", "Full Sweep", "Attempted every assessment set", len(distinct_assessments) >= 4),
+        ("perfect_score", "Perfect Score", "Scored 100% on an assessment",
+         any(a.total and a.correct == a.total for a in attempts)),
+        ("roadmap_built", "Roadmap Built", "Generated a preparation roadmap", len(roadmaps) >= 1),
+        ("task_finisher", "Task Finisher", "Completed a roadmap task", len(completed_tasks) >= 1),
+        ("halfway", "Halfway There", "Reached a readiness score of 50", best >= 50),
+        ("placement_ready", "Placement Ready", "Reached a readiness score of 80", best >= 80),
+    ]
+
+    return {
+        "xp": xp,
+        "level": level,
+        "level_floor": level_floor,
+        "next_level": next_level,
+        "next_level_xp": next_xp,
+        "level_progress": (
+            int(round(100 * (xp - level_floor) / (next_xp - level_floor))) if next_xp else 100
+        ),
+        "streak_days": streak,
+        "active_days": len(days),
+        "best_score": best,
+        "stats": {
+            "assessments_taken": len(attempts),
+            "analyses_run": len(reports),
+            "roadmaps_built": len(roadmaps),
+            "tasks_completed": len(completed_tasks),
+            "tasks_total": len(logs),
+        },
+        "badges": [
+            {"id": bid, "name": name, "description": desc, "earned": bool(earned)}
+            for bid, name, desc, earned in badge_defs
+        ],
+        "badges_earned": sum(1 for *_, earned in badge_defs if earned),
+    }
 
 
 @router.get("/role-recommendations")
@@ -635,9 +782,15 @@ async def applications(user: User = Depends(student_only), session: AsyncSession
             .order_by(Application.applied_at.desc())
         )
     ).scalars().all()
+    jobs_by_id = {
+        j.id: j
+        for j in (
+            await session.execute(select(Job).where(Job.id.in_([a.job_id for a in rows])))
+        ).scalars().all()
+    } if rows else {}
     items = []
     for app_row in rows:
-        job = await session.get(Job, app_row.job_id)
+        job = jobs_by_id.get(app_row.job_id)
         items.append(
             {
                 "id": app_row.id,
@@ -663,9 +816,15 @@ async def recommendations(user: User = Depends(student_only), session: AsyncSess
             .limit(50)
         )
     ).scalars().all()
+    jobs_by_id = {
+        j.id: j
+        for j in (
+            await session.execute(select(Job).where(Job.id.in_([r.job_id for r in rows])))
+        ).scalars().all()
+    } if rows else {}
     items = []
     for rec in rows:
-        job = await session.get(Job, rec.job_id)
+        job = jobs_by_id.get(rec.job_id)
         items.append(
             {
                 "id": rec.id,

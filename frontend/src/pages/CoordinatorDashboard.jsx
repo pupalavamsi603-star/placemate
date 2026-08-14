@@ -4,6 +4,7 @@ import DashShell from "@/components/DashShell";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import StudentsTab from "@/components/coordinator/StudentsTab";
 import JobsTab from "@/components/coordinator/JobsTab";
+import ApprovalsTab from "@/components/coordinator/ApprovalsTab";
 import ReadinessBadge from "@/components/ReadinessBadge";
 import { api, formatApiError } from "@/lib/api";
 
@@ -11,18 +12,21 @@ export default function CoordinatorDashboard() {
   const [scope, setScope] = useState(null);
   const [overview, setOverview] = useState(null);
   const [jobs, setJobs] = useState([]);
+  const [pendingCount, setPendingCount] = useState(0);
   const [error, setError] = useState("");
 
   const load = useCallback(async () => {
     try {
-      const [s, o, j] = await Promise.all([
+      const [s, o, j, p] = await Promise.all([
         api.get("/coordinator/scope"),
         api.get("/coordinator/overview"),
         api.get("/coordinator/jobs"),
+        api.get("/coordinator/pending-students", { params: { status: "pending" } }),
       ]);
       setScope(s.data);
       setOverview(o.data);
       setJobs(j.data);
+      setPendingCount(p.data.length);
     } catch (err) {
       setError(formatApiError(err));
     }
@@ -54,12 +58,12 @@ export default function CoordinatorDashboard() {
     ["Resumes uploaded", overview.resumes_uploaded],
     ["Open positions", overview.open_jobs],
     ["Applications", overview.applications],
-    ["Consented records", scope.students_consented],
+    ["Resumes on file", scope.students_with_resume],
   ];
 
   return (
     <DashShell
-      scopeLabel={`Access scope · ${scope.institution_name} · Department: ${scope.department} · ${scope.students_consented}/${scope.students_total} students consented`}
+      scopeLabel={`Access scope · ${scope.institution_name} · Department: ${scope.department} · ${scope.students_total} students · every access audited`}
     >
       <div className="mb-10 rise">
         <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-muted-foreground">
@@ -96,17 +100,29 @@ export default function CoordinatorDashboard() {
       <Tabs defaultValue="students">
         <TabsList className="mb-8 h-auto w-full justify-start gap-1 rounded-none border-b border-border bg-transparent p-0">
           {[
-            ["students", "Students"],
-            ["jobs", "Openings"],
-          ].map(([value, label]) => (
+            ["students", "Students", 0],
+            ["approvals", "Approvals", pendingCount],
+            ["jobs", "Openings", 0],
+          ].map(([value, label, badge]) => (
             <TabsTrigger key={value} value={value} data-testid={`coordinator-tab-${value}`}
               className="rounded-none border-b-2 border-transparent px-4 py-3 font-mono text-[11px] uppercase tracking-[0.16em] data-[state=active]:border-foreground data-[state=active]:bg-transparent data-[state=active]:shadow-none">
               {label}
+              {badge > 0 ? (
+                <span
+                  className="ml-2 inline-flex h-4 min-w-4 items-center justify-center bg-volt px-1 font-mono text-[9px] font-bold text-[#0A0A0A]"
+                  data-testid="pending-approvals-badge"
+                >
+                  {badge}
+                </span>
+              ) : null}
             </TabsTrigger>
           ))}
         </TabsList>
         <TabsContent value="students">
           <StudentsTab jobs={jobs} onChanged={load} />
+        </TabsContent>
+        <TabsContent value="approvals">
+          <ApprovalsTab onChanged={load} />
         </TabsContent>
         <TabsContent value="jobs">
           <JobsTab jobs={jobs} department={scope.department} onChanged={load} />

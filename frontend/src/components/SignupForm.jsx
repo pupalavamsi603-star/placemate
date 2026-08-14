@@ -104,6 +104,13 @@ export const SignupForm = ({ role, label, title, subtitle, image, loginPath, con
               <p className="mt-1 text-muted-foreground">
                 The link expires in 24 hours and can be used once.
               </p>
+              {created.requires_coordinator_approval ? (
+                <p className="mt-3 border-t border-border pt-3 text-muted-foreground"
+                  data-testid="signup-approval-notice">
+                  After verifying, your <span className="font-medium text-foreground">placement coordinator</span>{" "}
+                  must approve your registration before you can sign in.
+                </p>
+              ) : null}
             </div>
           </div>
           {created.verification_token ? (

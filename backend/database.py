@@ -9,6 +9,7 @@ Postgres URLs are normalised to the asyncpg driver, and `sslmode` is translated
 because asyncpg takes SSL as a connect argument rather than a query parameter.
 """
 
+import logging
 import os
 import ssl
 from pathlib import Path
@@ -16,12 +17,13 @@ from urllib.parse import parse_qsl, quote, unquote, urlencode
 
 from dotenv import load_dotenv
 from sqlalchemy import text
-from sqlalchemy.pool import NullPool
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from db_models import Base
 
 load_dotenv(Path(__file__).parent / ".env")
+
+logger = logging.getLogger(__name__)
 
 # Supabase pools the session; keep SQLAlchemy from holding its own long-lived pool on top.
 POSTGRES_DRIVER = "postgresql+asyncpg"
@@ -106,12 +108,17 @@ _engine_kwargs: dict = {
     "echo": os.environ.get("SQL_ECHO", "false").lower() == "true",
     "connect_args": CONNECT_ARGS,
 }
-if CONNECT_ARGS.get("statement_cache_size") == 0:
-    # Behind pgbouncer the pooler already pools; a second SQLAlchemy pool on top
-    # just holds transaction-mode slots open, so hand each connection back.
-    _engine_kwargs["poolclass"] = NullPool
-else:
-    _engine_kwargs["pool_pre_ping"] = True
+# A client-side pool is safe behind pgbouncer *because* prepared statements are
+# already disabled above (statement_cache_size=0). NullPool forced a fresh
+# TCP+TLS handshake on every request, which measured ~300ms of pure overhead per
+# call against a remote region. Keep the pool small so we never exhaust the
+# pooler's transaction slots.
+_engine_kwargs.update(
+    pool_size=int(os.environ.get("DB_POOL_SIZE", "5")),
+    max_overflow=int(os.environ.get("DB_MAX_OVERFLOW", "5")),
+    pool_recycle=1800,      # pgbouncer drops idle clients; recycle before it does
+    pool_pre_ping=True,
+)
 
 engine = create_async_engine(DATABASE_URL, **_engine_kwargs)
 
@@ -123,11 +130,29 @@ AsyncSessionLocal = async_sessionmaker(engine, class_=AsyncSession, expire_on_co
 ADDITIVE_COLUMNS = [
     ("students", "college", "VARCHAR(255)"),
     ("assessment_attempts", "kind", "VARCHAR(16) DEFAULT 'aptitude'"),
+    # DEFAULT 'approved' deliberately backfills every existing row, so adding the
+    # coordinator-approval gate cannot lock out students who already had accounts.
+    ("users", "approval_status", "VARCHAR(16) NOT NULL DEFAULT 'approved'"),
+    ("users", "approved_by", "VARCHAR(36)"),
+    ("users", "approved_at", "VARCHAR(40)"),
+    ("users", "rejection_reason", "TEXT"),
+]
+
+
+# Constraints added after a table already exists. Applied best-effort: a failure
+# here (e.g. pre-existing duplicates) must not stop the app from booting, since
+# the same rule is also enforced in the request handler.
+ADDITIVE_CONSTRAINTS = [
+    (
+        "students",
+        "uq_student_institution_roll",
+        'UNIQUE ("institution_id", "roll_number")',
+    ),
 ]
 
 
 async def init_db() -> None:
-    """Create any missing tables and apply additive column upgrades."""
+    """Create any missing tables and apply additive column/constraint upgrades."""
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         if conn.dialect.name == "postgresql":
@@ -135,6 +160,23 @@ async def init_db() -> None:
                 await conn.execute(
                     text(f'ALTER TABLE public."{table}" ADD COLUMN IF NOT EXISTS "{column}" {ddl}')
                 )
+
+    if engine.dialect.name != "postgresql":
+        return
+    for table, name, ddl in ADDITIVE_CONSTRAINTS:
+        try:
+            async with engine.begin() as conn:
+                exists = await conn.scalar(
+                    text(
+                        "select 1 from pg_constraint where conname = :name "
+                        "and conrelid = to_regclass(:table)"
+                    ),
+                    {"name": name, "table": f"public.{table}"},
+                )
+                if not exists:
+                    await conn.execute(text(f'ALTER TABLE public."{table}" ADD CONSTRAINT "{name}" {ddl}'))
+        except Exception as exc:
+            logger.warning("Could not add constraint %s on %s: %s", name, table, exc)
 
 
 async def close_db() -> None:

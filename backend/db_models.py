@@ -62,6 +62,14 @@ class User(Base):
     consent_accepted: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[str] = mapped_column(String(40), default=now_iso)
 
+    # Coordinator approval gate. Defaults to "approved" so that any account
+    # created outside student registration (coordinators, admins, seeds, and every
+    # pre-existing row) is unaffected; student signup sets "pending" explicitly.
+    approval_status: Mapped[str] = mapped_column(String(16), default="approved")  # pending|approved|rejected
+    approved_by: Mapped[str | None] = mapped_column(String(36))
+    approved_at: Mapped[str | None] = mapped_column(String(40))
+    rejection_reason: Mapped[str | None] = mapped_column(Text)
+
     __table_args__ = (Index("ix_users_scope", "role", "institution_id", "department"),)
 
 
@@ -84,10 +92,17 @@ class StudentProfile(Base):
     internships_count: Mapped[int] = mapped_column(Integer, default=0)
     resume_file_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("files.id"))
     resume_filename: Mapped[str | None] = mapped_column(String(255))
-    share_consent: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Retained for historical rows; consent no longer gates coordinator access.
+    share_consent: Mapped[bool] = mapped_column(Boolean, default=True)
     readiness_override: Mapped[str | None] = mapped_column(String(32))
     coordinator_note: Mapped[str | None] = mapped_column(Text)
     updated_at: Mapped[str] = mapped_column(String(40), default=now_iso)
+
+    # Roll number is write-once and unique per institution. NULLs are permitted
+    # (and repeatable) so students who have not entered one yet are unaffected.
+    __table_args__ = (
+        UniqueConstraint("institution_id", "roll_number", name="uq_student_institution_roll"),
+    )
 
 
 class AssessmentAttempt(Base):

@@ -16,6 +16,24 @@ SKILLS = [
 ]
 
 ROLE_REQUIREMENTS = {
+    # Non-engineering tracks. Without these the catalogue was entirely technical,
+    # so a business/product/founder profile could only ever be matched to the
+    # "least wrong" engineering role — which is how an entrepreneur's resume ended
+    # up recommended for Web Development.
+    "Product Manager": {
+        "Communication": 5,
+        "Aptitude": 5,
+        "Statistics": 4,
+        "Databases": 3,
+        "Programming Fundamentals": 2,
+        "Web Development": 2,
+    },
+    "Business / Operations Analyst": {
+        "Communication": 5,
+        "Aptitude": 5,
+        "Statistics": 5,
+        "Databases": 4,
+    },
     "Software Engineer (Backend)": {
         "Programming Fundamentals": 5,
         "Data Structures": 5,
